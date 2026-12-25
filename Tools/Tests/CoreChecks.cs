@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Text;
 using lilMCR.MenuStudio;
 using liltoon_MCR;
+using liltoon_MCR.Indent;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -516,11 +517,235 @@ public static class CoreChecks
         Require(AssetDatabase.GetAssetPath(body.sharedMaterial) == receivers + "/Body_WSR.mat", "a copy of an earlier version stays in " + AssetDatabase.GetAssetPath(body.sharedMaterial));
     });
 
+    static Material ClipMaterial(AnimationClip clip) =>
+        (Material)AnimationUtility.GetObjectReferenceCurve(clip, AnimationUtility.GetObjectReferenceCurveBindings(clip).Single()).Single().value;
+
+    // A clip puts its own material back in game: it needs the receiver copy as much as the renderer.
+    static void CheckWorldShadowClips() => InOpenScene("WorldShadowClipCheck", avatar =>
+    {
+        Material white = Part(avatar.transform, "Coat", MacaronMaterial("White")), black = MacaronMaterial("Black");
+        var renderer = avatar.GetComponentInChildren<MeshRenderer>();
+        AnimationClip first = SwapClip("Coat", white), second = SwapClip("Coat", black);
+        AnimatorController controller = Controller("Colors", first);
+        AssetDatabase.AddObjectToAsset(second, controller);
+        controller.AddMotion(second);
+        avatar.AddComponent<Animator>().runtimeAnimatorController = controller;
+        AssetDatabase.SaveAssets();
+        MacaronCore.InvalidateOwnershipCache();
+        string receivers = MacaronWorldShadowReceivers.MaterialFolder(Folder);
+        string Files() => string.Join(", ", Directory.GetFiles(receivers, "*.mat").Select(Path.GetFileName).OrderBy(f => f));
+        void Untouched(string step)
+        {
+            Require(ClipMaterial(first) == white && ClipMaterial(second) == black, step + ": a clip was changed");
+            Require(!MacaronWorldShadowReceivers.IsReceiverCopy(white) && !MacaronWorldShadowReceivers.IsReceiverCopy(black), step + ": an original was changed");
+        }
+
+        GameObject twin = Object.Instantiate(avatar);
+        try
+        {
+            string result = MacaronWorldShadowReceivers.Apply(twin, receivers, new Vector4(1f, 2f, 3f, 4f));
+            Untouched("clips shared with another avatar");
+            Require(MacaronWorldShadowReceivers.IsReceiverCopy(twin.GetComponentInChildren<Renderer>().sharedMaterial) && renderer.sharedMaterial == white, "renderers of the two avatars");
+            Require(result.Contains(first.name) && result.Contains(second.name), "the shared clips are not named: " + result);
+            Require(Files() == "White_WSR.mat", "a file that nothing uses: " + Files());
+        }
+        finally { Object.DestroyImmediate(twin); }
+        MacaronCore.InvalidateOwnershipCache();
+
+        Undo.IncrementCurrentGroup();
+        MacaronWorldShadowReceivers.Apply(avatar, receivers, new Vector4(1f, 2f, 3f, 4f));
+        Material worn = renderer.sharedMaterial, other = ClipMaterial(second);
+        void Captures(float key)
+        {
+            Require(renderer.sharedMaterial == worn && ClipMaterial(first) == worn && ClipMaterial(second) == other, "the renderer and the clips use different copies");
+            foreach (Material m in new[] { worn, other })
+            {
+                Require(MacaronWorldShadowReceivers.IsReceiverCopy(m) && ((int)m.GetFloat("_StencilRef") & 128) != 0, m.name + " still receives the shadow");
+                Require(m.GetVector("_MCR_WorldCapture").w == key, m.name + " has the capture key " + m.GetVector("_MCR_WorldCapture").w);
+            }
+            Require(Files() == "Black_WSR.mat, White_WSR.mat", "files: " + Files());
+        }
+        Captures(4f);
+        Undo.PerformUndo();
+        Require(renderer.sharedMaterial == white, "undo of the renderer");
+        Untouched("undo");
+        Undo.PerformRedo();
+        Captures(4f);
+
+        MacaronWorldShadowReceivers.Apply(avatar, receivers, new Vector4(1f, 2f, 3f, 8f));
+        Captures(8f);
+        typeof(MacaronWorldShadow).GetMethod("ClearCaptureKeys", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { avatar });
+        Captures(0f);
+
+        var window = ScriptableObject.CreateInstance<MacaronConverter>();
+        try
+        {
+            typeof(MacaronConverter).GetField("avatar", Instance).SetValue(window, avatar);
+            typeof(MacaronConverter).GetMethod("Restore", Instance).Invoke(window, null);
+        }
+        finally { Object.DestroyImmediate(window); }
+        Require(renderer.sharedMaterial == white, "Restore of the renderer");
+        Untouched("Restore");
+    });
+
+    // Skin Press of one slot names the material: it goes on with the file that another tool puts there, in the build as well.
+    static void CheckSkinPressFollowsMaterials() => InOpenScene("SkinPressMaterialCheck", avatar =>
+    {
+        const string enable = "_MCR_IndentEnable";
+        Material skin = Part(avatar.transform, "Body", MacaronMaterial("Skin"));
+        Part(avatar.transform, "Arms", skin);
+        skin.SetFloat(enable, 0f);
+        Renderer body = avatar.transform.Find("Body").GetComponent<Renderer>(), arms = avatar.transform.Find("Arms").GetComponent<Renderer>();
+        foreach (Renderer r in new[] { body, arms }) r.gameObject.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+        var indent = Child(avatar.transform, MacaronIndent.ObjectName).gameObject.AddComponent<MacaronIndent>();
+        indent.SetMaterialSlot(body, 0, skin, true);
+        indent.SetMaterialSlot(arms, 0, skin, false);
+        void On(MacaronIndent c, Renderer r, bool wanted, string step) =>
+            Require(c.TryGetMaterialSlot(r, 0, r.sharedMaterial, out bool on) && on == wanted, step + ": the setting of " + r.name + " is lost");
+
+        var twin = Object.Instantiate(avatar);
+        twin.name = "SkinPressMaterialTwin";
+        try
+        {
+            WithConvertedFolder(twin.name, folder =>
+            {
+                MacaronConverter.ConvertAvatarForPcssOnly(twin);
+                Renderer copy = twin.transform.Find("Body").GetComponent<Renderer>();
+                Require(copy.sharedMaterial != skin && body.sharedMaterial == skin, "fixture: the shared material was not copied");
+                On(twin.GetComponentInChildren<MacaronIndent>(), copy, true, "Convert");
+                On(indent, body, true, "Convert of the other avatar");
+            });
+        }
+        finally { Object.DestroyImmediate(twin); }
+        MacaronCore.InvalidateOwnershipCache();
+
+        Undo.IncrementCurrentGroup();
+        MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(Folder));
+        Require(body.sharedMaterial != skin, "fixture: no receiver copy");
+        On(indent, body, true, "World Shadow");
+        On(indent, arms, false, "World Shadow");
+        Undo.PerformUndo();
+        Require(body.sharedMaterial == skin, "undo of the renderer");
+        On(indent, body, true, "undo");
+        Undo.PerformRedo();
+        On(indent, body, true, "redo");
+
+        // One renderer gets another file: the setting of the other one stays with the material it still has.
+        Material before = body.sharedMaterial;
+        var painted = new Material(before) { name = "Painted" };
+        AssetDatabase.CreateAsset(painted, Folder + "/Painted.mat");
+        body.sharedMaterial = painted;
+        MacaronMaterialEvents.Notify(body, before, painted);
+        On(indent, body, true, "one renderer");
+        On(indent, arms, false, "the other renderer");
+
+        var made = new List<Object>();
+        try
+        {
+            var plugin = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("liltoon_MCR.Indent.MacaronIndentPlugin")).First(t => t != null);
+            plugin.GetMethods(BindingFlags.Static | BindingFlags.NonPublic).Single(m => m.Name == "ApplyMaterialSlots" && m.GetParameters().Length == 4)
+                .Invoke(null, new object[] { avatar, (Func<Object, bool>)(o => false), (Action<Object>)made.Add, null });
+            Require(body.sharedMaterial.GetFloat(enable) == 1f && arms.sharedMaterial.GetFloat(enable) == 0f, "the build does not have the settings");
+        }
+        finally { foreach (Object o in made) Object.DestroyImmediate(o); }
+    });
+
+    // Batch Settings and PCSS Batch have to change the other colours of an outfit too, not only the one the renderer wears.
+    static void CheckBatchReachesSwitchedMaterials() => InOpenScene("BatchSwitchCheck", avatar =>
+    {
+        const string reach = "_MCR_UzuAmount", enable = "_MCR_UzuEnable";
+        avatar.GetComponent<VRCAvatarDescriptor>().ViewPosition = new Vector3(0f, .8f, 0f);
+        Material worn = Part(avatar.transform, "Coat", MacaronMaterial("Worn")), clip = MacaronMaterial("Clip"), set = MacaronMaterial("Set"), late = MacaronMaterial("Late");
+        Transform coat = avatar.transform.Find("Coat");
+        coat.localRotation = Quaternion.Euler(0f, 90f, 0f);
+        AnimationClip swap = SwapClip("Coat", clip);
+        AnimatorController controller = Controller("Swaps", swap);
+        avatar.AddComponent<Animator>().runtimeAnimatorController = controller;
+        Child(avatar.transform, "Setter").gameObject.AddComponent<ModularAvatarMaterialSetter>().Objects = new List<MaterialSwitchObject> {
+            new MaterialSwitchObject { Object = new AvatarObjectReference(coat.gameObject), Material = set, MaterialIndex = 0 } };
+        AssetDatabase.SaveAssets();
+
+        object Get(object o, string field) => o.GetType().GetField(field, Instance).GetValue(o);
+        object Call(object o, string method, params object[] args) => o.GetType().GetMethod(method, Instance).Invoke(o, args);
+        var window = ScriptableObject.CreateInstance<MacaronBatchEditor>();
+        var pcssWindow = ScriptableObject.CreateInstance<lilMCR.PCSS.LilMCRPcssBatch>();
+        GameObject twin = null;
+        try
+        {
+            typeof(MacaronBatchEditor).GetField("avatar", Instance).SetValue(window, avatar);
+            Call(window, "EnsureWork");
+            Material[] Targets() { Call(window, "CollectTargets"); return ((List<Material>)Get(window, "targets")).ToArray(); }
+            Material[] found = Targets();
+            Require(found.Length == 3 && found[0] == worn && found.Contains(clip) && found.Contains(set), "targets: " + string.Join(", ", found.Select(m => m.name)));
+
+            float wanted = MacaronUzumore.ReachFor(avatar);
+            Vector4 axis = clip.GetVector(MacaronCore.BasisProps[0]);
+            Undo.IncrementCurrentGroup();
+            Call(window, "ApplyTierWithDepthGuard", MacaronCore.TierHigh);
+            foreach (Material m in found)
+            {
+                Require(MacaronCore.AppliedTier(m) == MacaronCore.TierHigh, m.name + " did not get the tier");
+                Require(Mathf.Approximately(m.GetFloat(reach), wanted), m.name + ": reach " + m.GetFloat(reach) + ", avatar " + wanted);
+                Require(m.GetVector(MacaronCore.BasisProps[0]) == worn.GetVector(MacaronCore.BasisProps[0]), m.name + ": avatar axis");
+            }
+            Require(clip.GetVector(MacaronCore.BasisProps[0]) != axis, "fixture: the axis is the default one");
+            Undo.PerformUndo();
+            foreach (Material m in found) Require(MacaronCore.AppliedTier(m) == -1, "one Undo leaves the tier on " + m.name);
+
+            // Turned on: switched materials without the avatar's values get them, a value the user chose stays.
+            MacaronUzumore.Setup(avatar);
+            worn.SetFloat(reach, .2f);
+            clip.SetOverrideTag(MacaronUzumore.SetupTag, "");
+            clip.SetFloat(reach, .2f);
+            ((Material)Get(window, "work")).SetFloat(enable, 1f);
+            Call(window, "ApplyPropByName", enable, enable);
+            Require(Mathf.Approximately(clip.GetFloat(reach), wanted) && Mathf.Approximately(worn.GetFloat(reach), .2f), "reach after the switch: " + clip.GetFloat(reach) + ", worn " + worn.GetFloat(reach));
+
+            // The window reads the clips again after a change, not each time the hierarchy changes.
+            Targets(); // Undo makes it read them once more
+            AnimationUtility.SetObjectReferenceCurve(swap, AnimationUtility.GetObjectReferenceCurveBindings(swap)[0], new[] { clip, late }.Select((m, i) => new ObjectReferenceKeyframe { time = i, value = m }).ToArray());
+            Require(!Targets().Contains(late), "the clips are read again without a change");
+            Call(window, "OnProjectChange");
+            Require(Targets().Contains(late), "a changed clip is not read again");
+            Material outfit = MacaronMaterial("Outfit");
+            var merge = Child(avatar.transform, "Outfit").gameObject.AddComponent<ModularAvatarMergeAnimator>();
+            merge.animator = Controller("Outfit", SwapClip("Coat", outfit));
+            merge.pathMode = MergeAnimatorPathMode.Absolute;
+            Require(Targets().Contains(outfit), "a new controller is not read");
+
+            Shader pcss = Shader.Find("Macaron/PCSS/lilToon");
+            Require(pcss != null, "fixture: no PCSS shader");
+            foreach (Material m in new[] { worn, clip, set }) m.shader = pcss;
+            typeof(lilMCR.PCSS.LilMCRPcssBatch).GetField("avatar", Instance).SetValue(pcssWindow, avatar);
+            var inPcss = (List<Material>)Call(pcssWindow, "CollectMaterials");
+            Require(inPcss.Count == 3 && inPcss[0] == worn && inPcss.Contains(clip) && inPcss.Contains(set), "PCSS Batch: " + string.Join(", ", inPcss.Select(m => m.name)));
+
+            // The Converter sets the values without a choice of the user: not those of a material another avatar uses.
+            AssetDatabase.SaveAssets();
+            twin = Object.Instantiate(avatar);
+            clip.SetFloat(reach, .2f);
+            MacaronCore.InvalidateOwnershipCache();
+            MacaronUzumore.Setup(avatar);
+            Require(Mathf.Approximately(clip.GetFloat(reach), .2f), "the reach of the other avatar's material was changed");
+            Object.DestroyImmediate(twin);
+            MacaronCore.InvalidateOwnershipCache();
+            MacaronUzumore.Setup(avatar);
+            Require(Mathf.Approximately(clip.GetFloat(reach), wanted), "a material of a clip keeps the default reach");
+        }
+        finally
+        {
+            if (twin) Object.DestroyImmediate(twin);
+            Object.DestroyImmediate(window);
+            Object.DestroyImmediate(pcssWindow);
+        }
+    });
+
     static readonly Action[] OpenSceneChecks =
     {
         CheckMergeMotion, CheckConverterOutfitSwaps, CheckIndirectOwners, CheckVrcFurySwitches, CheckDepthStatusInactiveAvatar, CheckUntouchedInstaller,
         CheckNoUnusedCopies, CheckRestoreRemovesMasterSwitch, CheckMenuStudioDepthSwitch,
-        CheckWorldShadowLeavesToolFolders,
+        CheckWorldShadowLeavesToolFolders, CheckWorldShadowClips, CheckSkinPressFollowsMaterials,
+        CheckBatchReachesSwitchedMaterials,
     };
 
     static string RunChecks(IEnumerable<Action> checks, out int failed)

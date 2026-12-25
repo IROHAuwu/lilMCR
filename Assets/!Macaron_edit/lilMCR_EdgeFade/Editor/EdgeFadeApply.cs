@@ -52,8 +52,25 @@ namespace lilMCR.EdgeFade
             return MacaronCore.GeneratedDir + "/" + safe + "/EdgeFade";
         }
 
-        /// <summary>What Apply stored on a generated material, or null for any other material.</summary>
+        /// <summary>What Apply stored on a generated material or on the one that another tool copied, or null for any other material.</summary>
         public static AppliedInfo ReadInfo(Material m)
+        {
+            return FindInfo(m, out _);
+        }
+
+        /// <summary>owner: the material whose import data holds the result.</summary>
+        internal static AppliedInfo FindInfo(Material m, out Material owner)
+        {
+            owner = m;
+            var info = ReadOwnInfo(m);
+            if (info != null || m == null) return info;
+            // World Shadow, PCSS and the shared-material isolation put a copy into the slot whose import data names this material.
+            owner = MacaronConverter.FindSource(m);
+            // A conversion from lilToon is no such copy: the stored original does not fit it.
+            return owner != null && MacaronCore.IsMacaronShader(owner.shader) == MacaronCore.IsMacaronShader(m.shader) ? ReadOwnInfo(owner) : null;
+        }
+
+        static AppliedInfo ReadOwnInfo(Material m)
         {
             if (m == null) return null;
             string path = AssetDatabase.GetAssetPath(m);
@@ -186,6 +203,7 @@ namespace lilMCR.EdgeFade
                 t.renderer.sharedMaterials = mats;
                 if (PrefabUtility.IsPartOfPrefabInstance(t.renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(t.renderer);
                 EditorUtility.SetDirty(t.renderer);
+                MacaronMaterialEvents.Notify(t.renderer, sourceMats[t.slot], mat);
                 t.originalMaterial = source;
                 AssetDatabase.SaveAssets();
                 if (history != null) history.Commit(basePath);
@@ -210,13 +228,15 @@ namespace lilMCR.EdgeFade
             if (renderer == null) return false;
             var mats = renderer.sharedMaterials;
             if (slot < 0 || slot >= mats.Length) return false;
-            var original = LoadOriginal(ReadInfo(MacaronCore.UnwrapPreviewMaterial(mats[slot])));
+            var current = MacaronCore.UnwrapPreviewMaterial(mats[slot]);
+            var original = LoadOriginal(ReadInfo(current));
             if (original == null) return false;
             Undo.RecordObject(renderer, "lilMCR Edge Fade Restore");
             mats[slot] = original;
             renderer.sharedMaterials = mats;
             if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             EditorUtility.SetDirty(renderer);
+            MacaronMaterialEvents.Notify(renderer, current, original);
             return true;
         }
 

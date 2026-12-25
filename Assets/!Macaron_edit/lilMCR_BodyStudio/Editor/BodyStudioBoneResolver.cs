@@ -757,7 +757,13 @@ namespace lilMCR.BodyStudio
                 for (int i = 0; i < bones.Length; i++)
                 {
                     Transform cur = bones[i];
-                    if (cur != null) directSkinned.Add(cur);
+                    if (cur != null && directSkinned.Add(cur) && IsVirtualScaleTransformName(cur.name))
+                    {
+                        // After Modular Avatar the mesh of a bone with a Scale Adjuster is on a child of that bone.
+                        Transform scaled = ParentBone(cur);
+                        while (scaled != null && IsVirtualScaleTransformName(scaled.name)) scaled = ParentBone(scaled);
+                        if (scaled != null) directSkinned.Add(scaled);
+                    }
                     while (cur != null && cur != avatarRoot)
                     {
                         if (!set.Add(cur)) break;

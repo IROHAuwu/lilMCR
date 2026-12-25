@@ -217,15 +217,7 @@ namespace liltoon_MCR.ColorChanger
                     foreach(var s in slots) s.eyeTriangles = CCMesh.EyeTriangles(s, eyeBones);
             }
 
-            var rules = new Dictionary<string, CCCategory>();
-            var rulesByName = new Dictionary<string, CCCategory>();
-            if(settings != null && settings.materialRules != null)
-                foreach(var r in settings.materialRules)
-                {
-                    if(r == null || string.IsNullOrEmpty(r.key)) continue;
-                    rules[r.key] = r.category;
-                    if(!string.IsNullOrEmpty(r.displayName)) rulesByName[BaseName(r.displayName)] = r.category;
-                }
+            var rules = new RuleSet(settings != null ? settings.materialRules : null);
 
             foreach(var s in slots)
             {
@@ -248,13 +240,7 @@ namespace liltoon_MCR.ColorChanger
                         e.byEyeBones = true;
                     }
                     CCCategory ruled;
-                    bool hasRule = rules.TryGetValue(key, out ruled);
-                    if(!hasRule)
-                    {
-                        Material src = ConverterSource(s.material);
-                        if(src != null) hasRule = rules.TryGetValue(CCMaterials.Key(src), out ruled);
-                    }
-                    if(!hasRule) hasRule = rulesByName.TryGetValue(BaseName(s.material.name), out ruled);
+                    bool hasRule = rules.TryGet(s.material, out ruled);
                     e.category = e.supported && hasRule ? ruled : e.auto;
                     if(!e.supported) e.category = CCCategory.Skip;
                     materials.Add(e);
@@ -324,12 +310,61 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        // True when a rule of another material (same name, or the material this one was converted from) sets the category.
+        // The categories set by hand: by the material itself, by the one it was converted from, by the name.
+        internal sealed class RuleSet
+        {
+            readonly Dictionary<string, CCCategory> byKey = new Dictionary<string, CCCategory>();
+            readonly Dictionary<string, CCCategory> byName = new Dictionary<string, CCCategory>();
+
+            public RuleSet(IEnumerable<CCMaterialRule> rules)
+            {
+                if(rules == null) return;
+                foreach(var r in rules)
+                {
+                    if(r == null || string.IsNullOrEmpty(r.key)) continue;
+                    byKey[r.key] = r.category;
+                    if(!string.IsNullOrEmpty(r.displayName)) byName[BaseName(r.displayName)] = r.category;
+                }
+            }
+
+            public bool TryGet(Material m, out CCCategory category)
+            {
+                if(byKey.TryGetValue(CCMaterials.Key(m), out category)) return true;
+                if(byKey.Count == 0) return false;
+                Material src = ConverterSource(m);
+                if(src != null && byKey.TryGetValue(CCMaterials.Key(src), out category)) return true;
+                return byName.TryGetValue(BaseName(m.name), out category) || byName.TryGetValue(CopiedName(m.name), out category);
+            }
+        }
+
+        // True when a rule of another material (same name, or the material this one was made from) sets the category.
         internal static bool InheritsRule(Material m, List<CCMaterialRule> rules)
         {
             Material src = ConverterSource(m);
-            string sourceKey = src != null ? CCMaterials.Key(src) : null, name = BaseName(m.name);
-            return rules.Any(r => !string.IsNullOrEmpty(r.key) && (r.key == sourceKey || !string.IsNullOrEmpty(r.displayName) && BaseName(r.displayName) == name));
+            string sourceKey = src != null ? CCMaterials.Key(src) : null, name = BaseName(m.name), copied = CopiedName(m.name);
+            return rules.Any(r =>
+            {
+                if(string.IsNullOrEmpty(r.key)) return false;
+                if(r.key == sourceKey) return true;
+                if(string.IsNullOrEmpty(r.displayName)) return false;
+                string other = BaseName(r.displayName);
+                return other == name || other == copied;
+            });
+        }
+
+        static readonly System.Text.RegularExpressions.Regex CopySuffix = new System.Text.RegularExpressions.Regex(@"_(WSR|EdgeFade(_\d+)?)( \d+)?$");
+
+        // The name of the material that a World Shadow or Edge Fade file was made from. Only for looking up: a rule of such
+        // a file must not reach the material it came from.
+        static string CopiedName(string n)
+        {
+            n = BaseName(n);
+            while(true)
+            {
+                string shorter = BaseName(CopySuffix.Replace(n, ""));
+                if(shorter == n || shorter.Length == 0) return n;
+                n = shorter;
+            }
         }
 
         static string BaseName(string n)

@@ -485,7 +485,7 @@ public static class BodyStudioChecks
             var centre = Child(bone("Chest"), "Breast", 0, .05f, .08f);
             Child(centre, "Breast_L", -.05f, 0); Child(centre, "Breast_R", .05f, 0);
         });
-        PerBone("Arms", root.transform, new[] { "LeftUpperArm", "UpperArm_Twist_L", "LeftLowerArm", "LeftHand", "RightLowerArm", "Forearm_Twist_R", "RightHand", "Breast_L", "Breast_R" }.Select(BoneOf).ToArray());
+        var arms = PerBone("Arms", root.transform, new[] { "LeftUpperArm", "UpperArm_Twist_L", "LeftLowerArm", "LeftHand", "RightLowerArm", "Forearm_Twist_R", "RightHand", "Breast_L", "Breast_R" }.Select(BoneOf).ToArray());
         studio.main = BodyMainParams.Default();
         studio.main.armLength = SymmetricFloat.Create(1.2f);
         studio.fine.lowerArmThickness = SymmetricFloat.Create(1.4f);
@@ -496,6 +496,11 @@ public static class BodyStudioChecks
         var twist = BodyStudioBoneResolver.ComputeBoneTargets(root, map, studio).Where(t => t.Bone == BoneOf("Forearm_Twist_R")).ToArray();
         Require(twist.Length == 1, "Forearm twist bone is not scaled");
         Close(twist[0].ScaleMultiplier.y, 1.4f, "Forearm twist thickness");
+        // Modular Avatar puts the mesh of a bone with a Scale Adjuster on a child of that bone.
+        var carrier = Child(BoneOf("Forearm_Twist_R"), "ScaleProxy", 0, 0);
+        arms.bones = arms.bones.Select(b => b == carrier.parent ? carrier : b).ToArray();
+        BodyStudioBoneResolver.InvalidateCache(root);
+        Require(BodyStudioBoneResolver.ComputeBoneTargets(root, BodyStudioBoneResolver.Resolve(root), studio).Any(t => t.Bone == carrier.parent && t.IsIsolatedScale), "Forearm twist bone with a Scale Adjuster is not scaled after Modular Avatar");
         Require(map.LeftBreastChain.Contains(BoneOf("Breast_L")) && map.RightBreastChain.Contains(BoneOf("Breast_R")), "breast bones below a centre bone");
     }
 
@@ -984,6 +989,172 @@ public static class BodyStudioChecks
         }
     }
 
+    // Outfits that each have an MA Scale Adjuster on the same bone all follow the thickness of that bone in the build,
+    // like an outfit without one whose mesh already has the adjusted shape.
+    static void ScaleAdjustersOfSeveralOutfits()
+    {
+        foreach (var (switched, oblique, own) in new[] { (false, false, false), (true, false, false), (false, true, false), (false, false, true), (true, true, true) })
+        {
+            string which = (switched ? "switched" : "unswitched") + (oblique ? ", oblique" : "") + (own ? ", avatar with its own adjuster" : "");
+            Avatar(rig: bone => { foreach (int s in new[] { -1, 1 }) bone(s < 0 ? "LeftFoot" : "RightFoot").localPosition = new Vector3(.28f * s, -.34f, .1f); });
+            var armature = root.transform.Find("Armature"); var hips = BoneOf("Hips"); var calf = BoneOf("LeftLowerLeg");
+            // The bones of outfit B have other names, axes and places than those of the avatar.
+            Transform Outfit(string name, string suffix)
+            {
+                var outfit = Child(root.transform, name, 0, 0);
+                var merged = Object.Instantiate(armature.gameObject, outfit).transform; merged.name = "Armature";
+                foreach (var t in merged.GetComponentsInChildren<Transform>()) if (t != merged) t.name += suffix;
+                var merge = merged.gameObject.AddComponent<ModularAvatarMergeArmature>(); merge.mergeTarget.Set(armature.gameObject); merge.suffix = suffix;
+                return merged.GetComponentsInChildren<Transform>().First(t => t.name == "LeftLowerLeg" + suffix);
+            }
+            Transform a = Outfit("OutfitA", ""), b = Outfit("OutfitB", "_B"), plain = Outfit("Plain", "");
+            b.localPosition += new Vector3(.03f, -.02f, .01f); b.localRotation = Quaternion.Euler(0, 0, 90);
+            var meshes = new[] { PerBone("MeshA", root.transform, a), PerBone("MeshB", root.transform, b), PerBone("Reference", root.transform, plain, plain) };
+            foreach (var r in meshes) r.rootBone = hips;
+            const float Size = 1.2f;
+            meshes[2].sharedMesh.vertices = meshes[0].sharedMesh.vertices.Select(v => a.position + (v - a.position) * Size)
+                .Concat(meshes[1].sharedMesh.vertices.Select(v => b.position + (v - b.position) * Size)).ToArray();
+            foreach (var bone in new[] { a, b }) bone.gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = Vector3.one * Size;
+            if (own) calf.gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = Vector3.one * 1.1f;
+
+            studio.main = BodyMainParams.Default(); studio.cloth.enabled = false; studio.toggle.enabled = false;
+            studio.protection.enableObliqueBoneScale = oblique;
+            studio.main.legLength = SymmetricFloat.Create(1.2f); studio.main.calfThickness = SymmetricFloat.Create(1.6f);
+            var sources = meshes.Select(r => r.sharedMesh).ToArray();
+            UnityEditor.Animations.AnimatorController controller = null; GameObject copy = null;
+            try
+            {
+                if (switched) controller = Switch("OutfitA", "OutfitB");
+                copy = Object.Instantiate(root);
+                AvatarProcessor.ProcessAvatar(copy);
+                Vector3[] Built(string name) => Baked(copy.transform.Find(name).GetComponent<SkinnedMeshRenderer>());
+                Vector3[] want = Built("Reference");
+                foreach (string name in new[] { "MeshA", "MeshB" })
+                {
+                    float off = Apart(Built(name), want.Skip(name == "MeshA" ? 0 : 3).Take(3).ToArray());
+                    Require(off < 1e-4f, $"{which}: {name} is {off * 1000:F1} mm off");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets();
+                foreach (var mesh in sources) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root); Destroy(controller);
+            }
+        }
+    }
+
+    // Each state of the in-game toggle gives the avatar and its outfits the shape that a build without the toggle has, down to the floor height
+    // for the state that the avatar starts in.
+    static void ToggleStatesLikeStaticBuilds()
+    {
+        foreach (var (multi, own, switched, startCustom) in new[] { (false, false, false, false), (true, false, false, false), (false, true, true, false), (false, false, true, true), (true, true, false, true) })
+        {
+            string which = (multi ? "presets" : "binary") + (own ? ", avatar with its own adjuster" : "") + (switched ? ", switched outfits" : "") + (startCustom ? ", starts in the custom shape" : "");
+            Avatar(rig: bone => { foreach (string side in new[] { "Left", "Right" }) Child(bone(side + "UpperLeg"), side + "Leg_Twist", 0, -.2f); });
+            Object.DestroyImmediate(body.gameObject);
+            var armature = root.transform.Find("Armature"); var hips = BoneOf("Hips");
+            // Outfit B has bones with other names, axes and places. Outfit C has a thigh bone that Modular Avatar keeps.
+            SkinnedMeshRenderer Outfit(string name, string suffix, Action<Transform> thigh)
+            {
+                var outfit = Child(root.transform, name, 0, 0);
+                var merged = Object.Instantiate(armature.gameObject, outfit).transform; merged.name = "Armature";
+                Transform Worn(string bone) => merged.GetComponentsInChildren<Transform>().First(t => t.name == bone);
+                var bones = new[] { "LeftUpperLeg", "LeftLeg_Twist", "LeftLowerLeg", "LeftFoot" }.Select(Worn).ToArray();
+                foreach (var t in merged.GetComponentsInChildren<Transform>()) if (t != merged) t.name += suffix;
+                var merge = merged.gameObject.AddComponent<ModularAvatarMergeArmature>(); merge.mergeTarget.Set(armature.gameObject); merge.suffix = suffix;
+                thigh(bones[0]);
+                var mesh = PerBone("Mesh" + name, root.transform, bones); mesh.rootBone = hips; return mesh;
+            }
+            Vector3 factor = Vector3.one * 1.2f;
+            var meshes = new[]
+            {
+                PerBone("Skin", root.transform, new[] { "Hips", "LeftUpperLeg", "LeftLeg_Twist", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot" }.Select(BoneOf).ToArray()),
+                Outfit("A", "", _ => { }),
+                Outfit("B", "_B", t =>
+                {
+                    t.localPosition += new Vector3(.03f, -.02f, .01f); t.localRotation = Quaternion.Euler(0, 0, 90);
+                    t.gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = factor;
+                }),
+                Outfit("C", "", t =>
+                {
+                    t.gameObject.AddComponent(Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider"));
+                    t.gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = factor;
+                }),
+            };
+            if (own) BoneOf("LeftUpperLeg").gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = new Vector3(1.1f, 1, 1.25f);
+            var sources = meshes.Select(r => r.sharedMesh).ToArray();
+
+            studio.cloth.enabled = false; studio.protection.enableObliqueBoneScale = false;
+            BodyMainParams Shape(float thigh, float leg)
+            {
+                var m = BodyMainParams.Default(); m.thighThickness = SymmetricFloat.Create(thigh); m.legLength = SymmetricFloat.Create(leg); if (leg != 1) m.overallHeight = 1.1f; return m;
+            }
+            BodyMainParams custom = Shape(1.5f, 1.2f), thin = Shape(.8f, 1);
+            var shapes = multi ? new[] { BodyMainParams.Default(), thin, custom } : new[] { BodyMainParams.Default(), custom };
+            UnityEditor.Animations.AnimatorController controller = null; var built = new List<GameObject>();
+            GameObject Build(string name, BodyMainParams main, bool toggle)
+            {
+                studio.main = main;
+                studio.toggle.enabled = false;
+                if (toggle && multi)
+                {
+                    Presets(shapes.Select((_, i) => "Shape" + i).ToArray());
+                    for (int i = 0; i < shapes.Length; i++) studio.toggle.presets[i].main = shapes[i];
+                }
+                studio.toggle.enabled = toggle;
+                studio.toggle.mode = multi ? BodyToggleMode.MultiPreset : BodyToggleMode.Binary;
+                studio.toggle.defaultToCustom = startCustom; studio.toggle.defaultPresetIndex = startCustom ? shapes.Length - 1 : 0;
+                var copy = Object.Instantiate(root); copy.name = "Toggle" + name; built.Add(copy);
+                // A build takes assets that are no files into its own folder and first deletes the one of an avatar with the same name.
+                var animator = copy.GetComponent<Animator>(); animator.avatar = Object.Instantiate(animator.avatar);
+                foreach (var r in copy.GetComponentsInChildren<SkinnedMeshRenderer>(true)) r.sharedMesh = Object.Instantiate(r.sharedMesh);
+                AvatarProcessor.ProcessAvatar(copy);
+                return copy;
+            }
+            Vector3[] Built(GameObject avatar, string name) => Baked(avatar.transform.Find(name).GetComponent<SkinnedMeshRenderer>());
+
+            try
+            {
+                if (switched) controller = Switch("A", "B", "C");
+                var still = shapes.Select((m, i) => Build("Static" + i, m, false)).ToArray();
+                var live = Build("Live", custom, true);
+                var fx = live.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                var clips = fx.animationClips.Distinct().Where(c => c.name.StartsWith("BS_Toggle_State_")).OrderBy(c => c.name).ToArray();
+                Require(clips.Length == shapes.Length, $"{which}: {clips.Length} clips for {shapes.Length} states");
+                foreach (var clip in clips)
+                    foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                        Require(AnimationUtility.GetAnimatedObject(live, binding) != null, $"{which}: {clip.name} animates {binding.type.Name} {binding.propertyName} of {binding.path}, which is not there");
+
+                Require(Apart(Built(still[0], "Skin"), Built(still[shapes.Length - 1], "Skin")) > .05f, which + ": the custom shape is the same as the default");
+                // A humanoid pose would override the bones. The Animator still holds the pose from before the build: a fresh one instead.
+                Object.DestroyImmediate(live.GetComponent<Animator>()); live.AddComponent<Animator>();
+                if (startCustom) Close(live.GetComponent<VRCAvatarDescriptor>().ViewPosition.y, still[shapes.Length - 1].GetComponent<VRCAvatarDescriptor>().ViewPosition.y, which + ": view height");
+                Transform Pelvis(GameObject avatar) => avatar.transform.Find("Armature/Hips");
+                void Compare(int state, string when)
+                {
+                    float floor = Pelvis(still[state]).position.y - Pelvis(live).position.y;
+                    if (startCustom && state == shapes.Length - 1) Require(Mathf.Abs(floor) < 1e-4f, $"{which}, {when}: the floor is {floor * 1000:F1} mm off");
+                    foreach (var r in meshes)
+                    {
+                        float off = Apart(Built(live, r.name).Select(v => v + Vector3.up * floor).ToArray(), Built(still[state], r.name));
+                        Require(off < 1e-4f, $"{which}, {when}: {r.name} is {off * 1000:F1} mm off");
+                    }
+                }
+                Compare(0, "before any animation");
+                for (int i = 0; i < clips.Length; i++) { clips[i].SampleAnimation(live, 0); Compare(i, "state " + i); }
+                clips[0].SampleAnimation(live, 0); Compare(0, "back in the first state");
+            }
+            finally
+            {
+                foreach (var copy in built) Object.DestroyImmediate(copy);
+                AvatarProcessor.CleanTemporaryAssets();
+                foreach (var mesh in sources) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root); Destroy(controller);
+            }
+        }
+    }
+
     // Heels that come with an outfit are part of the floor height in the preview, on top of the user's floor marker.
     static void FloorUnderMergedShoes()
     {
@@ -1467,7 +1638,7 @@ public static class BodyStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster, PreviewPlacesExtras,
-        SwitchedOutfitLikeUnswitched, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
+        SwitchedOutfitLikeUnswitched, ScaleAdjustersOfSeveralOutfits, ToggleStatesLikeStaticBuilds, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)

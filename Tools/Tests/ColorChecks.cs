@@ -208,13 +208,14 @@ public static class ColorChecks
     static void PhotoSaveUntouched()
     {
         Texture2D one = Png("one.png"), second = Png("second.png"); var a = Mat("Untouched", one); a.SetTexture("_Main2ndTex", second); a.SetFloat("_UseMain2ndTex", 1);
-        var r = Cube(a); var w = Photo(r);
+        var r = Cube(a); var w = Photo(r); var changer = Recolor(r.gameObject, (a, "Skip"));
         try
         {
             var g = Groups(w)[0]; var c = ((Array)Get(g, "channels")).GetValue(1);
             Set(c, "baseTone", new Vector4(.3f, 1, 1, 1)); Call(w.GetType(), w, "Save", g, false, false); var m = r.sharedMaterials[0];
             Check("photo save keeps an unedited texture", m != a && m.GetTexture("_MainTex") == one && m.GetTexture("_Main2ndTex") != second && m.GetTexture("_Main2ndTex"),
                 "main=" + AssetDatabase.GetAssetPath(m.GetTexture("_MainTex")) + " 2nd=" + AssetDatabase.GetAssetPath(m.GetTexture("_Main2ndTex")));
+            Check("photo save keeps the category", Category(r.gameObject, changer, m) == "Skip", Category(r.gameObject, changer, m));
         }
         finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
     }
@@ -289,6 +290,35 @@ public static class ColorChecks
                 start + " / " + first + " / " + second + " / " + last + " rules=" + left);
         }
         finally { Object.DestroyImmediate(w); Object.DestroyImmediate(go); }
+    }
+    static string Category(GameObject target, Component c, Material m)
+    {
+        var session = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCSession"));
+        try { Call(session.GetType(), session, "Analyze", target, c, true); return Get(((IList)Get(session, "materials")).Cast<object>().First(e => (Material)Get(e, "material") == m), "category").ToString(); }
+        finally { ((IDisposable)session).Dispose(); }
+    }
+    // A category set by hand stays when another tool puts its own file into the slot.
+    static void CategoriesFollow()
+    {
+        var tex = Png("follow.png", 64, 64); var root = new GameObject("CC Follow"); Undo.IncrementCurrentGroup(); int group = Undo.GetCurrentGroup();
+        try
+        {
+            Material body = Mat("jacket_MCR", tex), cut = Mat("skirt", tex), faded = Mat("skirt_EdgeFade", tex); Renderer r = Quad(root, "Body", body, new Rect(0, 0, 1, 1)), other = Quad(root, "Cut", cut, new Rect(0, 0, 1, 1), 2);
+            var c = Recolor(root, (body, "Skip"), (faded, "Skip")); var rules = (Array)Get(c, "materialRules"); Set(rules.GetValue(0), "displayName", "jacket_MCR"); Set(rules.GetValue(1), "displayName", "skirt_EdgeFade");
+            Check("category of a file does not reach its source", Category(root, c, cut) == "Outfit", Category(root, c, cut));
+            foreach (string name in new[] { "jacket_MCR_WSR", "jacket_MCR_WSR 1", "jacket_MCR_EdgeFade", "jacket_MCR_EdgeFade_2", "jacket_MCR_EdgeFade_2_WSR" })
+            {
+                r.sharedMaterial = Mat(name, tex); string found = Category(root, c, r.sharedMaterial); Check("category of " + name, found == "Skip", found);
+            }
+            Material painted = Mat("Color", tex); r.sharedMaterial = painted; MacaronMaterialEvents.Notify(r, body, painted); Undo.FlushUndoRecordObjects();
+            Check("category follows a replaced material", Category(root, c, painted) == "Skip" && ((Array)Get(c, "materialRules")).Length == 3, Category(root, c, painted) + " rules=" + ((Array)Get(c, "materialRules")).Length);
+            MacaronMaterialEvents.Notify(r, body, painted); int again = ((Array)Get(c, "materialRules")).Length;
+            MacaronMaterialEvents.Notify(other, body, Mat("Unused", tex)); int unused = ((Array)Get(c, "materialRules")).Length;
+            Check("one rule for each worn material", again == 3 && unused == 3, "again=" + again + " not worn=" + unused);
+            Undo.RevertAllDownToGroup(group);
+            Check("category rule is undone", ((Array)Get(c, "materialRules")).Length == 2, "rules=" + ((Array)Get(c, "materialRules")).Length);
+        }
+        finally { Call(Find("liltoon_MCR.ColorChanger.CCMesh"), null, "FlushCache"); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
     }
     static void ChangerBakeImport()
     {
@@ -807,7 +837,7 @@ public static class ColorChecks
         Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Test("streak pairs", StreakPairs); Pixels("target on another avatar", TargetOnAnotherAvatar); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
         Pixels("ears on the hair texture", EarsOnHairTexture); Pixels("hair outlines", HairOutlines); Pixels("outfit textures", OutfitTextures);
         Pixels("photo layer region", PhotoLayerRegion); Pixels("photo PSD copy and move", PhotoPsdCopyAndMove);
-        Pixels("switched off features", SwitchedOffFeatures); Pixels("reused preview textures", ReusedPreviewTextures); Pixels("mask files", MaskFiles); Pixels("build texture", BuildTexture);
+        Pixels("switched off features", SwitchedOffFeatures); Pixels("reused preview textures", ReusedPreviewTextures); Pixels("mask files", MaskFiles); Pixels("build texture", BuildTexture); Pixels("categories follow", CategoriesFollow);
         Pixels("photo PSD memory", PhotoPsdMemory); Test("photo export", PhotoExport); Test("photo draft file", PhotoDraftFile);
     }
     public static string RunAll()

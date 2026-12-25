@@ -921,11 +921,13 @@ namespace liltoon_MCR
         // Material-swap keys (outfit toggles...) in the avatar's own clips that still point at an isolated original are
         // rebound to the copy. Only clips nothing outside the avatar uses are edited; a shared or read-only clip is kept
         // as it is and returned ("name (path)"): it still puts the original material back when it plays.
+        // Call it after the renderer slots were written: MA's material toggles and the other modules follow here as well.
         public static List<string> RemapAvatarClipMaterials(GameObject avatar, Dictionary<Material, Material> remap, string undoName)
         {
             var kept = new List<string>();
             if(avatar == null || remap == null || remap.Count == 0) return kept;
             RemapMaterialSwitches(avatar, remap);
+            MacaronMaterialEvents.Notify(avatar.transform, remap);
             var affected = new List<AnimationClip>();
             foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
             {
@@ -996,6 +998,30 @@ namespace liltoon_MCR
             unused.ExceptWith(CollectAvatarMaterials(avatar));
             foreach(Material copy in new List<Material>(unused)) AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(copy));
             return unused;
+        }
+
+        /// <summary>Materials the avatar's animation clips put on its renderers, with the renderer that gets them (each pair once).</summary>
+        public static List<KeyValuePair<Material, Renderer>> CollectClipMaterials(GameObject avatar)
+        {
+            var result = new List<KeyValuePair<Material, Renderer>>();
+            var seen = new HashSet<(Material, Renderer)>();
+            foreach(ScopedAnimationClip scoped in CollectAvatarScopedAnimationClips(avatar))
+            {
+                if(scoped.PathRoot == null) continue;
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(b.type) || !b.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
+                    Transform t = string.IsNullOrEmpty(b.path) ? scoped.PathRoot : scoped.PathRoot.Find(b.path);
+                    Renderer r = t != null ? t.GetComponent(b.type) as Renderer : null;
+                    if(r == null) continue;
+                    foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(scoped.Clip, b))
+                    {
+                        Material m = k.value as Material;
+                        if(m != null && seen.Add((m, r))) result.Add(new KeyValuePair<Material, Renderer>(m, r));
+                    }
+                }
+            }
+            return result;
         }
 
         // Modular Avatar's own material toggles (MA Material Setter / MA Material Swap) store materials, not clips. The Swap

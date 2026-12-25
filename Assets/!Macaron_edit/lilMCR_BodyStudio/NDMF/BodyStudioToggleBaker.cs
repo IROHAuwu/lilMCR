@@ -14,6 +14,8 @@ namespace lilMCR.BodyStudio
     ///   ModularAvatarScaleAdjuster targets exist for animated isolated bones, and builds an in-memory FX
     ///   AnimatorController driving isolated MA Scale Adjusters (m_Scale.*) and propagating/offset bones
     ///   while leaving all rest-pose Transform scales untouched so MA MergeArmature never inverts bindposes.
+    /// - Pass 1 (MoveScaleCurvesToProxies, after MA): MA replaces each Scale Adjuster by a child object that has its scale,
+    ///   so the m_Scale curves become Transform curves of that object.
     /// - Pass 2 (BakeToggleFX, after MA late-transform-stages and cloth fit, before AAO): injects cloth fit
     ///   BlendShape curves (lilMCR_BodyStudio_Fit_* 0->100) into the merged FX clips so AAO Trace and Optimize preserves them.
     /// Zero temporary .asset files are created on disk.
@@ -29,6 +31,8 @@ namespace lilMCR.BodyStudio
             public bool IsBinary;
             public int StateCount;
             public readonly Dictionary<int, AnimationClip> StateClips = new Dictionary<int, AnimationClip>();
+            // What each state multiplies the MA Scale Adjuster of a bone with.
+            public readonly Dictionary<Transform, Vector3[]> IsolatedScales = new Dictionary<Transform, Vector3[]>();
         }
 
         private struct StateSpec
@@ -53,6 +57,7 @@ namespace lilMCR.BodyStudio
             var state = ctx.GetState<ToggleBakeState>();
             state.Active = false;
             state.StateClips.Clear();
+            state.IsolatedScales.Clear();
 
             if (studio == null || studio.toggle == null || !studio.toggle.enabled)
             {
@@ -100,6 +105,49 @@ namespace lilMCR.BodyStudio
             state.StateCount = specs.Count;
         }
 
+        internal static void MoveScaleCurvesToProxies(BuildContext ctx)
+        {
+            var state = ctx.GetState<ToggleBakeState>();
+            if (!state.Active || state.IsolatedScales.Count == 0) return;
+
+            Type tScaleAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarScaleAdjuster");
+            GameObject avatarRoot = ctx.AvatarRootObject;
+            var proxies = new List<(string path, Vector3 scale, Vector3[] byState)>(state.IsolatedScales.Count);
+            foreach (var kv in state.IsolatedScales)
+            {
+                Transform proxy = kv.Key != null && kv.Key.GetComponent(tScaleAdj) == null ? BodyStudioBonePass.AnimatedScaleProxy(kv.Key) : null;
+                if (proxy != null)
+                    proxies.Add((AnimationUtility.CalculateTransformPath(proxy, avatarRoot.transform), proxy.localScale, kv.Value));
+            }
+
+            foreach (var kv in CollectStateClips(ctx, state))
+            {
+                foreach (AnimationClip clip in kv.Value)
+                {
+                    EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                    var animated = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (EditorCurveBinding b in bindings)
+                    {
+                        if (b.type == typeof(Transform) && b.propertyName.StartsWith("m_LocalScale", StringComparison.Ordinal))
+                            animated.Add(b.path);
+                    }
+
+                    // A Modular Avatar version that moves the curves itself has left nothing to do.
+                    foreach (var (path, scale, byState) in proxies)
+                    {
+                        if (!animated.Contains(path))
+                            SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", Vector3.Scale(scale, byState[kv.Key]));
+                    }
+
+                    foreach (EditorCurveBinding b in bindings)
+                    {
+                        if (b.type == tScaleAdj && AnimationUtility.GetAnimatedObject(avatarRoot, b) == null)
+                            AnimationUtility.SetEditorCurve(clip, b, null);
+                    }
+                }
+            }
+        }
+
         public static void BakeToggleFX(
             BuildContext ctx,
             MacaronBodyStudio studio,
@@ -116,15 +164,7 @@ namespace lilMCR.BodyStudio
             if (clothShapes == null || clothShapes.Count == 0)
                 return;
 
-            // Collect both original clips and any MA-cloned clips in the merged FX controller
-            var clipsByStateIndex = new Dictionary<int, List<AnimationClip>>();
-            foreach (var kv in state.StateClips)
-            {
-                if (kv.Value != null)
-                    clipsByStateIndex[kv.Key] = new List<AnimationClip> { kv.Value };
-            }
-
-            CollectMergedFxStateClips(ctx.AvatarRootObject, state.StateCount, clipsByStateIndex);
+            Dictionary<int, List<AnimationClip>> clipsByStateIndex = CollectStateClips(ctx, state);
 
             Transform avatarTf = ctx.AvatarRootTransform;
             for (int c = 0; c < clothShapes.Count; c++)
@@ -159,6 +199,23 @@ namespace lilMCR.BodyStudio
                     }
                 }
             }
+        }
+
+        // Both the original clips and any MA-cloned clips in the merged FX controller.
+        private static Dictionary<int, List<AnimationClip>> CollectStateClips(BuildContext ctx, ToggleBakeState state)
+        {
+            var clipsByStateIndex = new Dictionary<int, List<AnimationClip>>();
+            foreach (var kv in state.StateClips)
+            {
+                if (kv.Value != null)
+                    clipsByStateIndex[kv.Key] = new List<AnimationClip> { kv.Value };
+            }
+
+            CollectMergedFxStateClips(ctx.AvatarRootObject, state.StateCount, clipsByStateIndex);
+            // Another animation of the user can have the name of one of these clips.
+            foreach (List<AnimationClip> clips in clipsByStateIndex.Values)
+                clips.RemoveAll(c => EditorUtility.IsPersistent(c) && !ctx.IsTemporaryAsset(c));
+            return clipsByStateIndex;
         }
 
         private static List<StateSpec> BuildStateSpecs(MacaronBodyStudio studio, out bool isBinary)
@@ -331,6 +388,9 @@ namespace lilMCR.BodyStudio
                     Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) && t.IsIsolatedScale
                         ? t.ScaleMultiplier
                         : Vector3.one;
+                    if (!bakeState.IsolatedScales.TryGetValue(b, out Vector3[] byState))
+                        bakeState.IsolatedScales[b] = byState = new Vector3[specs.Count];
+                    byState[s] = delta;
                     Vector3 finalS = Vector3.Scale(baseS, delta);
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, tScaleAdj, "m_Scale", finalS);

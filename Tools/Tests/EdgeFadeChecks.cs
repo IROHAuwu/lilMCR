@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using liltoon_MCR;
+using liltoon_MCR.Indent;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -256,6 +257,58 @@ public static class EdgeFadeChecks
         finally { Object.DestroyImmediate(r.transform.root.gameObject); }
     }
 
+    // World Shadow puts a copy of the applied material into the slot: Edge Fade goes on from there. Skin Press follows each step.
+    static void CheckUnderWorldShadow()
+    {
+        Type tool = Find("lilMCR.EdgeFade.EdgeFadeApply"), infoType = tool.GetNestedType("AppliedInfo", All);
+        var source = NewAsset(new Material(MacaronCore.MainShader), "Under.mat");
+        var r = NewCard(source);
+        var edited = new Mesh { name = "Edited" };
+        try
+        {
+            var indent = new GameObject(MacaronIndent.ObjectName).AddComponent<MacaronIndent>();
+            indent.transform.SetParent(r.transform.root, false);
+            indent.SetMaterialSlot(r, 0, source, true);
+            void Pressed(string step) => Require(indent.TryGetMaterialSlot(r, 0, r.sharedMaterial, out bool on) && on, "Skin Press is lost after " + step);
+            object Info() => tool.GetMethod("ReadInfo", All).Invoke(null, new object[] { r.sharedMaterial });
+            int[] Triangles() { object info = Info(); Require(info != null, "Edge Fade does not know the material in the slot"); return (int[])infoType.GetField("triangles").GetValue(info); }
+            byte[] Mask(Material m) => System.IO.File.ReadAllBytes(AssetDatabase.GetAssetPath(m.GetTexture("_AlphaMask")));
+
+            var first = Apply(r, .1f);
+            byte[] mask = Mask(first);
+            Pressed("Apply");
+            MacaronWorldShadowReceivers.Apply(r.transform.root.gameObject, MacaronWorldShadowReceivers.MaterialFolder(Folder));
+            Require(r.sharedMaterial != first && MacaronWorldShadowReceivers.IsReceiverCopy(r.sharedMaterial), "fixture: no receiver copy");
+            Pressed("World Shadow");
+            Require(Triangles().SequenceEqual(new[] { 0, 1 }), "wrong selection");
+
+            var receiver = r.sharedMaterial;
+            var again = Apply(r, .1f);
+            Require(again != first && again != receiver && Mask(again).SequenceEqual(mask), "a second fade on the first");
+            Require(((int)again.GetFloat("_StencilRef") & 128) != 0, "the part receives the shadow again");
+            Pressed("Apply again");
+
+            // One of the two triangles is cut away while the slot holds the receiver copy.
+            r.sharedMaterial = receiver;
+            var filter = r.GetComponent<MeshFilter>();
+            Mesh quad = filter.sharedMesh;
+            edited.vertices = quad.vertices; edited.uv = quad.uv; edited.triangles = quad.triangles.Take(3).ToArray();
+            filter.sharedMesh = edited;
+            MacaronMeshEditEvents.Notify(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Delete, AvatarRoot = r.transform.root, SourceRenderer = r, PreviousMesh = quad, NewMesh = edited, EditedSlot = 0,
+                SourceMeshChanged = true, PreviousSlotTriCount = 2, NewSlotTriCount = 1, OldToNewTriangles = new IReadOnlyList<int>[] { new[] { 0 }, new int[0] },
+                OldToNewVertices = Enumerable.Range(0, quad.vertexCount).Select(v => (IReadOnlyList<int>)new[] { v }).ToArray(),
+            });
+            Require(Triangles().SequenceEqual(new[] { 0 }), "the stored selection does not follow the mesh");
+
+            indent.SetMaterialSlot(r, 0, receiver, true);
+            Require((bool)tool.GetMethod("Restore", All).Invoke(null, new object[] { r, 0 }) && r.sharedMaterial == source, "the original does not come back");
+            Pressed("Restore");
+        }
+        finally { Object.DestroyImmediate(r.transform.root.gameObject); Object.DestroyImmediate(edited); }
+    }
+
     // The NDMF preview of another tool keeps in-memory copies of the applied material.
     static void CheckReuse()
     {
@@ -342,7 +395,7 @@ public static class EdgeFadeChecks
     static readonly Action[] OpenProjectChecks = { CheckDoubledCard, CheckOldMask, CheckCull, CheckHover };
 
     // These write files, which are deleted again.
-    static readonly Action[] FileChecks = { CheckApplyAgain, CheckLostOriginal };
+    static readonly Action[] FileChecks = { CheckApplyAgain, CheckLostOriginal, CheckUnderWorldShadow };
 
     static void WithFiles(Action check)
     {

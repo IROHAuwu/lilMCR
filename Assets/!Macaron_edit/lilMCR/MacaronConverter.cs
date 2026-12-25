@@ -1444,7 +1444,8 @@ namespace liltoon_MCR
             return source;
         }
 
-        private static Material FindSource(Material converted)
+        /// <summary>The material that a converted, isolated or World Shadow receiver copy was made from, or null.</summary>
+        public static Material FindSource(Material converted)
         {
             string path = AssetDatabase.GetAssetPath(converted);
             if(string.IsNullOrEmpty(path)) return null;

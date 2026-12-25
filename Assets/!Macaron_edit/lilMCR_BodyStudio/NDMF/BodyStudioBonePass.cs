@@ -28,7 +28,8 @@ namespace lilMCR.BodyStudio
         public static BodyBonePassResult Execute(
             BuildContext ctx,
             MacaronBodyStudio studio,
-            Dictionary<Transform, Transform> preMaBoneMap = null)
+            Dictionary<Transform, Transform> preMaBoneMap = null,
+            HashSet<Transform> outfitSwitches = null)
         {
             var result = new BodyBonePassResult();
             if (ctx == null || ctx.AvatarRootObject == null || studio == null)
@@ -50,7 +51,7 @@ namespace lilMCR.BodyStudio
 
             if (toggleEnabled)
             {
-                return ExecuteForToggleMode(ctx, avatarRoot, studio, map, result, preMaBoneMap);
+                return ExecuteForToggleMode(ctx, avatarRoot, studio, map, result, preMaBoneMap, outfitSwitches);
             }
 
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
@@ -186,8 +187,7 @@ namespace lilMCR.BodyStudio
                         {
                             // Keep pre-existing MA ScaleProxy in t.Bone's unrotated axes (preserving its curves)
                             // and insert an oblique _BodyStudioScale child beneath ScaleProxy and t.Bone.
-                            directRebindTargets[scaleProxy] = t.ScaleMultiplier;
-                            obliqueRotations[scaleProxy] = targetObliqueRot;
+                            AddObliqueScaleProxies(t.Bone, t.Bone, t.ScaleMultiplier, targetObliqueRot, directRebindTargets, obliqueRotations);
                             directRebindTargets[t.Bone] = t.ScaleMultiplier;
                             result.IsolatedBoneScales[t.Bone] = t.ScaleMultiplier;
                             skipAnimatedScaleAdjusterBones.Add(t.Bone);
@@ -196,9 +196,8 @@ namespace lilMCR.BodyStudio
                         {
                             // Pre-existing MA Scale Adjuster already ran ScaleAdjusterPass: stack multiplicatively on ScaleProxy,
                             // and also rebind any remaining direct bone refs (e.g. MA MergeArmature clothes) onto _BodyStudioScale.
-                            Vector3 stacked = Vector3.Scale(scaleProxy.localScale, t.ScaleMultiplier);
-                            scaleProxy.localScale = stacked;
-                            result.IsolatedBoneScales[t.Bone] = stacked;
+                            StackOnScaleProxies(t.Bone, t.ScaleMultiplier);
+                            result.IsolatedBoneScales[t.Bone] = scaleProxy.localScale;
                             directRebindTargets[t.Bone] = t.ScaleMultiplier;
                         }
                     }
@@ -284,9 +283,8 @@ namespace lilMCR.BodyStudio
 
                                     if (dupScaleProxy != null)
                                     {
-                                        Vector3 stacked = Vector3.Scale(dupScaleProxy.localScale, dupDelta);
-                                        dupScaleProxy.localScale = stacked;
-                                        result.IsolatedBoneScales[dup] = stacked;
+                                        StackOnScaleProxies(dup, dupDelta);
+                                        result.IsolatedBoneScales[dup] = dupScaleProxy.localScale;
                                         directRebindTargets[dup] = dupDelta;
                                     }
                                     else
@@ -439,7 +437,8 @@ namespace lilMCR.BodyStudio
             MacaronBodyStudio studio,
             BodyBoneMap map,
             BodyBonePassResult result,
-            Dictionary<Transform, Transform> preMaBoneMap)
+            Dictionary<Transform, Transform> preMaBoneMap,
+            HashSet<Transform> outfitSwitches)
         {
             // Capture PreWorldMatrices on the unified post-MA skeleton (ScaleProxy already reflects existing MA Scale Adjuster)
             CaptureAllMatrices(avatarRoot.transform, result.PreWorldMatrices);
@@ -447,8 +446,9 @@ namespace lilMCR.BodyStudio
             // Rebind any SMRs pointing directly to an isolated bone or eligible $GUID merged duplicate bone
             // onto the target bone's ScaleProxy child (with exact bindpose compensation) so merged clothes follow toggles cleanly.
             RebindMergedClothesToExistingScaleProxy(
-                ctx, avatarRoot, map, studio, preMaBoneMap, result.PreWorldMatrices,
+                ctx, avatarRoot, map, studio, preMaBoneMap, outfitSwitches, result.PreWorldMatrices,
                 out Dictionary<Transform, Transform> toggleTargetByDup);
+            BodyStudioToggleBaker.MoveScaleCurvesToProxies(ctx);
             if (toggleTargetByDup != null)
             {
                 foreach (var kv in toggleTargetByDup)
@@ -484,7 +484,7 @@ namespace lilMCR.BodyStudio
                 out _,
                 out Dictionary<Transform, Matrix4x4> customPostWorld,
                 out _,
-                out float customYAfter);
+                out _);
 
             PropagateCustomIsolatedScalesToScaleProxies(
                 avatarRoot.transform, customPostWorld, result.PreWorldMatrices, toggleTargetByDup);
@@ -519,29 +519,27 @@ namespace lilMCR.BodyStudio
             if ((hasNonDefaultStart && (prot.floorProtection || prot.syncViewPosition)) ||
                 Mathf.Abs(prot.floorOffsetY) > BodyStudioBoneResolver.BodyFloorEpsilon || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
             {
-                var toggleDefaultProt = new BodyProtectionSettings
-                {
-                    floorProtection = prot.floorProtection,
-                    floorOffsetY = prot.floorOffsetY,
-                    syncViewPosition = prot.syncViewPosition,
-                    viewPositionOffset = prot.viewPositionOffset,
-                    syncPhysBones = prot.syncPhysBones,
-                    compensateBoneProxies = prot.compensateBoneProxies,
-                    handleDirectBoneParentedAccessories = prot.handleDirectBoneParentedAccessories,
-                    syncConstraintsAndContacts = false,
-                    syncSpsContactRadius = false,
-                    enableObliqueBoneScale = false,
-                };
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
-                    avatarRoot, map, in defaultMain, in defaultFine, in toggleDefaultProt,
-                    out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out float defYAfter);
+                    avatarRoot, map, in defaultMain, in defaultFine, in customNoFloorProt,
+                    out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out _);
                 PropagateCustomIsolatedScalesToScaleProxies(
                     avatarRoot.transform, defPost, result.PreWorldMatrices, toggleTargetByDup);
 
-                // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
+                // The meshes are on the scale proxies, so the soles are measured once those have the scale of their bone.
+                float defYAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, defPost);
                 float defDeltaY = BodyStudioBoneResolver.BodyFloorDelta(prot, yBefore, defYAfter);
+                // MA moves the hips inside an armature that gets its scale only in game, by the clip, so its step has to be smaller.
+                float hipsScale = 1f;
                 if (tFloorAdj != null)
-                    PrepareMAFloor(avatarRoot, tFloorAdj, result.PreWorldMatrices, defDeltaY, result);
+                {
+                    Transform armature = map.Hips != null ? map.Hips.parent : null;
+                    if (armature != null && result.PreWorldMatrices.TryGetValue(armature, out Matrix4x4 aPre) && defPost.TryGetValue(armature, out Matrix4x4 aPost))
+                    {
+                        float ratio = aPost.MultiplyVector(aPre.inverse.MultiplyVector(Vector3.up)).y;
+                        if (ratio > 1e-3f) hipsScale = ratio;
+                    }
+                    PrepareMAFloor(avatarRoot, tFloorAdj, result.PreWorldMatrices, defDeltaY, result, hipsScale);
+                }
                 else
                 {
                     result.FloorDeltaY = defDeltaY;
@@ -555,12 +553,12 @@ namespace lilMCR.BodyStudio
                     && TryReadViewPosition(vrcDesc, out Vector3 viewLocal))
                 {
                     Vector3 viewInHead = hPre.inverse.MultiplyPoint3x4(avatarRoot.transform.position + viewLocal);
-                    // defPost contains only the Body Studio shift. Undo it whenever MA is installed
-                    // (MA will apply the combined offset, or skip floor adjustment on conflict).
+                    // MA applies the combined floor offset later, or skips it on conflict.
                     Matrix4x4 hPostBeforeMA = tFloorAdj != null
-                        ? Matrix4x4.Translate(new Vector3(0f, defDeltaY, 0f)) * hPost
-                        : hPost;
+                        ? hPost
+                        : Matrix4x4.Translate(new Vector3(0f, -defDeltaY, 0f)) * hPost;
                     Vector3 newViewLocal = (hPostBeforeMA.MultiplyPoint3x4(viewInHead) - avatarRoot.transform.position) + prot.viewPositionOffset;
+                    newViewLocal.y += result.FloorDeltaY * (1f - hipsScale);
                     WriteViewPosition(vrcDesc, newViewLocal);
                 }
                 else if (vrcDesc != null && prot.viewPositionOffset.sqrMagnitude > 1e-10f && TryReadViewPosition(vrcDesc, out Vector3 curView))
@@ -570,6 +568,7 @@ namespace lilMCR.BodyStudio
             }
             else
             {
+                float customYAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, customPostWorld);
                 result.FloorDeltaY = customYAfter - yBefore;
                 result.DeformedFootY = customYAfter;
             }
@@ -583,6 +582,7 @@ namespace lilMCR.BodyStudio
             BodyBoneMap map,
             MacaronBodyStudio studio,
             Dictionary<Transform, Transform> preMaBoneMap,
+            HashSet<Transform> outfitSwitches,
             Dictionary<Transform, Matrix4x4> preWorld,
             out Dictionary<Transform, Transform> targetByDup)
         {
@@ -603,7 +603,7 @@ namespace lilMCR.BodyStudio
                 allAnimatedSet,
                 preMaBoneMap,
                 out Dictionary<Transform, List<Transform>> mergedDupsByBone,
-                out _);
+                out Dictionary<Transform, Transform> allDups);
 
             var appliedTargetByDup = new Dictionary<Transform, Transform>();
             targetByDup = appliedTargetByDup;
@@ -611,6 +611,8 @@ namespace lilMCR.BodyStudio
 
             HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
             var proxyMap = new Dictionary<Transform, Transform>();
+            var scaledBy = new Dictionary<Transform, Transform>();
+            var animatedProxies = new HashSet<Transform>();
 
             for (int i = 0; i < sortedBones.Count; i++)
             {
@@ -619,9 +621,10 @@ namespace lilMCR.BodyStudio
 
                 if (animatedIsolatedBones.Contains(bone))
                 {
-                    Transform sp = FindDirectScaleProxy(bone);
+                    Transform sp = AnimatedScaleProxy(bone);
                     if (sp == null) continue;
-                    proxyMap[bone] = sp;
+                    proxyMap[bone] = scaledBy[bone] = sp;
+                    animatedProxies.Add(sp);
 
                     if (mergedDupsByBone.TryGetValue(bone, out List<Transform> mergedDups) && mergedDups != null)
                     {
@@ -629,8 +632,8 @@ namespace lilMCR.BodyStudio
                         {
                             Transform dup = mergedDups[d];
                             if (dup == null || proxyMap.ContainsKey(dup) || allAnimatedSet.Contains(dup)) continue;
-                            if (!CanRebindDupToTargetProxy(dup, bone, nonStaticBones)) continue;
-                            proxyMap[dup] = sp;
+                            if (!IsStaticBelow(dup, bone, nonStaticBones)) continue;
+                            proxyMap[dup] = scaledBy[dup] = sp;
                             appliedTargetByDup[dup] = bone;
                         }
                     }
@@ -647,6 +650,31 @@ namespace lilMCR.BodyStudio
                             proxyMap[dup] = bone;
                             appliedTargetByDup[dup] = bone;
                         }
+                    }
+                }
+            }
+
+            // Outfit bones with other names keep a scale proxy of their own. Only that of the avatar bone is animated.
+            if (animatedProxies.Count > 0)
+            {
+                Transform ProxyAbove(Transform outfitProxy)
+                {
+                    for (Transform t = outfitProxy; t != null && !animatedProxies.Contains(t); t = t.parent)
+                    {
+                        if (scaledBy.TryGetValue(t, out Transform sp)) return sp;
+                        if (allDups.ContainsKey(t)) return null;
+                        if (!BodyStudioPlugin.IsVirtualScaleBone(t) && (outfitSwitches == null || !outfitSwitches.Contains(t))) return null;
+                    }
+                    return null;
+                }
+
+                foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    foreach (Transform b in smr.bones)
+                    {
+                        if (b == null || proxyMap.ContainsKey(b) || !BodyStudioPlugin.IsVirtualScaleBone(b)) continue;
+                        Transform sp = ProxyAbove(b);
+                        if (sp != null) proxyMap[b] = sp;
                     }
                 }
             }
@@ -805,7 +833,12 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> nonStaticBones)
         {
             if (dup == null || targetBone == null || dup == targetBone) return false;
-            if (FindDirectScaleProxy(dup) != null) return false;
+            return FindDirectScaleProxy(dup) == null && IsStaticBelow(dup, targetBone, nonStaticBones);
+        }
+
+        private static bool IsStaticBelow(Transform dup, Transform targetBone, HashSet<Transform> nonStaticBones)
+        {
+            if (dup == targetBone) return false;
             if (nonStaticBones == null || nonStaticBones.Count == 0) return true;
 
             Transform cur = dup;
@@ -943,13 +976,16 @@ namespace lilMCR.BodyStudio
             Transform current,
             Dictionary<Transform, Matrix4x4> postWorld,
             IReadOnlyDictionary<Transform, Matrix4x4> preWorld = null,
-            Dictionary<Transform, Transform> targetByDup = null)
+            Dictionary<Transform, Transform> targetByDup = null,
+            bool belowProxy = false)
         {
             if (current == null || postWorld == null) return;
-            if (BodyStudioPlugin.IsVirtualScaleBone(current) && current.parent != null
+            // MA puts the scale proxy of an outfit bone below that of the avatar bone, with a switch in between if the outfit has one.
+            belowProxy |= BodyStudioPlugin.IsVirtualScaleBone(current);
+            if (belowProxy && current.parent != null
                 && postWorld.TryGetValue(current.parent, out Matrix4x4 parentPost))
             {
-                postWorld[current] = parentPost * Matrix4x4.Scale(current.localScale);
+                postWorld[current] = parentPost * Matrix4x4.TRS(current.localPosition, current.localRotation, current.localScale);
             }
             else if (targetByDup != null && preWorld != null
                 && targetByDup.TryGetValue(current, out Transform targetBone)
@@ -961,7 +997,7 @@ namespace lilMCR.BodyStudio
                 postWorld[current] = (targetPost * targetPre.inverse) * dupPre;
             }
             for (int i = 0; i < current.childCount; i++)
-                PropagateCustomIsolatedScalesToScaleProxies(current.GetChild(i), postWorld, preWorld, targetByDup);
+                PropagateCustomIsolatedScalesToScaleProxies(current.GetChild(i), postWorld, preWorld, targetByDup, belowProxy);
         }
 
         private static void CollectAnimatedToggleBones(
@@ -1031,17 +1067,71 @@ namespace lilMCR.BodyStudio
 
         private static Transform FindDirectScaleProxy(Transform bone)
         {
+            foreach (Transform proxy in DirectScaleProxies(bone)) return proxy;
+            return null;
+        }
+
+        /// <summary>
+        /// The object that carries the mesh of a bone with an MA Scale Adjuster, which the in-game toggle animates. MA makes it
+        /// before it merges outfits, and an animation that names it finds the first one.
+        /// </summary>
+        internal static Transform AnimatedScaleProxy(Transform bone)
+        {
+            foreach (Transform proxy in DirectScaleProxies(bone))
+                if (proxy.name == "ScaleProxy") return proxy;
+            return FindDirectScaleProxy(bone);
+        }
+
+        // One for the MA Scale Adjuster of the bone itself, and one for that of each outfit bone that was merged into it.
+        private static IEnumerable<Transform> DirectScaleProxies(Transform bone)
+        {
             // The scale of a bone that is passed through counts as one of the bone above it.
-            if (bone == null || BodyStudioBoneResolver.IsPassThrough(bone)) return null;
+            if (bone == null || BodyStudioBoneResolver.IsPassThrough(bone)) yield break;
             foreach (Transform c in BodyStudioBoneResolver.ChildBones(bone))
             {
                 if (c != null && BodyStudioPlugin.IsVirtualScaleBone(c)
                     && !c.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal))
                 {
-                    return c;
+                    yield return c;
                 }
             }
-            return null;
+        }
+
+        private static void StackOnScaleProxies(Transform bone, Vector3 scale)
+        {
+            foreach (Transform proxy in DirectScaleProxies(bone))
+            {
+                Quaternion turn = AlignScaleProxy(proxy, bone, scale, Quaternion.identity);
+                proxy.localScale = Vector3.Scale(proxy.localScale,
+                    turn == Quaternion.identity ? scale : MapDeltaScaleToChildWithoutShear(turn, scale));
+            }
+        }
+
+        private static void AddObliqueScaleProxies(
+            Transform parent,
+            Transform bone,
+            Vector3 scale,
+            Quaternion obliqueRot,
+            Dictionary<Transform, Vector3> rebindTargets,
+            Dictionary<Transform, Quaternion> obliqueRotations)
+        {
+            foreach (Transform proxy in DirectScaleProxies(parent))
+            {
+                Quaternion turn = AlignScaleProxy(proxy, bone, scale, obliqueRot);
+                rebindTargets[proxy] = scale;
+                obliqueRotations[proxy] = turn == Quaternion.identity ? obliqueRot : Quaternion.Inverse(turn) * obliqueRot;
+                // MA merges the proxy of an outfit bone into that of the avatar bone and keeps it there when the outfit is switched.
+                AddObliqueScaleProxies(proxy, bone, scale, obliqueRot, rebindTargets, obliqueRotations);
+            }
+        }
+
+        // A proxy from an outfit stays where the outfit bone was, which can be turned and shifted against the bone of the avatar.
+        // Moves it with the scale of the bone and returns its rotation in the bone.
+        private static Quaternion AlignScaleProxy(Transform proxy, Transform bone, Vector3 scale, Quaternion obliqueRot)
+        {
+            if ((proxy.position - bone.position).sqrMagnitude > 1e-10f)
+                proxy.position = bone.TransformPoint(BuildLocalScaleOperator(scale, obliqueRot).MultiplyPoint3x4(bone.InverseTransformPoint(proxy.position)));
+            return Quaternion.Inverse(bone.rotation) * proxy.rotation;
         }
 
         private static void CaptureAllMatrices(Transform current, Dictionary<Transform, Matrix4x4> output)
@@ -1219,6 +1309,9 @@ namespace lilMCR.BodyStudio
                             corr = (dstB.localRotation == Quaternion.identity)
                                 ? Matrix4x4.identity
                                 : Matrix4x4.Rotate(Quaternion.Inverse(dstB.localRotation));
+                            // An outfit does not get the scale that the avatar's own MA Scale Adjuster has there.
+                            if (dstB.localScale != Vector3.one && !dstB.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal))
+                                corr = Matrix4x4.Scale(Reciprocal(dstB.localScale)) * corr;
                         }
                         else
                         {
@@ -1247,6 +1340,11 @@ namespace lilMCR.BodyStudio
                     smr.sharedMesh = clonedMesh;
                 }
             }
+        }
+
+        private static Vector3 Reciprocal(Vector3 v)
+        {
+            return new Vector3(v.x != 0f ? 1f / v.x : 1f, v.y != 0f ? 1f / v.y : 1f, v.z != 0f ? 1f / v.z : 1f);
         }
 
         private static bool IsIdentityMatrix(in Matrix4x4 m, float tol)
@@ -1562,7 +1660,7 @@ namespace lilMCR.BodyStudio
         // the avatar root, a bone, or a parent of the shoes. MA reads its world position.
         private static bool PrepareMAFloor(
             GameObject avatarRoot, Type floorType, Dictionary<Transform, Matrix4x4> before,
-            float bodyDeltaY, BodyBonePassResult result)
+            float bodyDeltaY, BodyBonePassResult result, float hipsScale = 1f)
         {
             Component[] markers = avatarRoot.GetComponentsInChildren(floorType, true);
             Component active = BodyStudioBoneResolver.SingleActiveFloor(markers, out bool conflict);
@@ -1578,7 +1676,7 @@ namespace lilMCR.BodyStudio
                     ? root.position + ((Vector3)original.GetColumn(3) - (Vector3)before[root].GetColumn(3))
                     : active.transform.position;
             }
-            target.y += bodyDeltaY;
+            target.y = root.position.y + (target.y + bodyDeltaY - root.position.y) / hipsScale;
             result.DeformedFootY = target.y;
             result.FloorDeltaY = target.y - root.position.y;
             result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > BodyStudioBoneResolver.FloorShiftEpsilon;

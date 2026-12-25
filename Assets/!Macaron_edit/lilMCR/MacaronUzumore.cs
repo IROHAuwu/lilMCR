@@ -61,27 +61,13 @@ namespace liltoon_MCR
             Undo.SetCurrentGroupName("Macaron Uzumore");
             int group = Undo.GetCurrentGroup();
 
-            float reach = ReachFor(avatar);
             Dictionary<Material, Renderer> materials = MaterialsOf(avatar);
+            List<KeyValuePair<Material, Renderer>> switched = SwitchedMaterialsOf(avatar, materials.Keys, exclude);
             int before = materials.Count;
             if(exclude != null) foreach(Material x in exclude) if(x != null) materials.Remove(x);
+            foreach(KeyValuePair<Material, Renderer> kv in switched) materials.Add(kv.Key, kv.Value);
             bool onlyExcluded = before > 0 && materials.Count == 0;
-            int count = 0;
-            foreach(KeyValuePair<Material, Renderer> kv in materials)
-            {
-                Material m = kv.Key;
-                if(!m.HasProperty(PropEnable)) continue;
-                // The shader does not compile Uzumore into Fur (the shells would stick out of a pushed surface).
-                if(m.shader.name.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                Undo.RecordObject(m, "Macaron Uzumore");
-                m.SetFloat(PropAmount, reach);
-                m.SetFloat(PropBias, BiasFor(kv.Value));
-                m.SetOverrideTag(SetupTag, "1");
-                EditorUtility.SetDirty(m);
-                count++;
-            }
-            // Back Side Reject reads the avatar axis.
-            MacaronCore.WriteAvatarBasisForAvatar(avatar, new List<Material>(materials.Keys));
+            int count = SetUp(avatar, materials);
 
             // The separate IsLocal object of an earlier test build: the Light Adjuster has that layer now.
             for(int i = avatar.transform.childCount - 1; i >= 0; i--)
@@ -93,15 +79,44 @@ namespace liltoon_MCR
 
             if(onlyExcluded) return "";   // every lilMCR material is excluded: nothing to report
             if(count == 0) return ML.T("這個角色沒有 lilMCR 材質，沒有設定埋入。");
-            return ML.F("已設定 {0} 個材質的埋入（推回範圍 {1:0.00} m，可在批次設定中開關）。", count, reach);
+            return ML.F("已設定 {0} 個材質的埋入（推回範圍 {1:0.00} m，可在批次設定中開關）。", count, ReachFor(avatar));
+        }
+
+        /// <summary>The per-avatar values of the given materials, each with the renderer that uses it. Returns the count.</summary>
+        internal static int SetUp(GameObject avatar, ICollection<KeyValuePair<Material, Renderer>> materials)
+        {
+            if(avatar == null || materials.Count == 0) return 0;
+            float reach = ReachFor(avatar);
+            int count = 0;
+            foreach(KeyValuePair<Material, Renderer> kv in materials)
+            {
+                Material m = kv.Key;
+                if(!m.HasProperty(PropEnable)) continue;
+                if(IsFur(m)) continue;
+                Undo.RecordObject(m, "Macaron Uzumore");
+                m.SetFloat(PropAmount, reach);
+                m.SetFloat(PropBias, BiasFor(kv.Value));
+                m.SetOverrideTag(SetupTag, "1");
+                EditorUtility.SetDirty(m);
+                count++;
+            }
+            // Back Side Reject reads the avatar axis.
+            MacaronSwitchedMaterials.WriteAvatarBasis(avatar, materials);
+            return count;
         }
 
         /// <summary>True when every given Macaron material has been through Setup.</summary>
         public static bool IsSetUp(IEnumerable<Material> materials)
         {
             foreach(Material m in materials)
-                if(m != null && m.HasProperty(PropEnable) && m.GetTag(SetupTag, false, "") != "1") return false;
+                if(m != null && m.HasProperty(PropEnable) && !IsFur(m) && m.GetTag(SetupTag, false, "") != "1") return false;
             return true;
+        }
+
+        // The shader does not compile Uzumore into Fur (the shells would stick out of a pushed surface).
+        private static bool IsFur(Material m)
+        {
+            return m.shader.name.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>True when one of the renderers has a Macaron material with the IsLocal property (the Light Adjuster then
@@ -126,6 +141,18 @@ namespace liltoon_MCR
                 }
             }
             return result;
+        }
+
+        // The Macaron materials that only a clip or an MA Material Setter / Swap puts on. Without those another avatar uses as
+        // well: the Converter leaves them to it when it cannot change the clip.
+        private static List<KeyValuePair<Material, Renderer>> SwitchedMaterialsOf(GameObject avatar, ICollection<Material> worn, ICollection<Material> exclude)
+        {
+            List<KeyValuePair<Material, Renderer>> list = new MacaronSwitchedMaterials().Read(avatar, new HashSet<Material>(worn));
+            list.RemoveAll(kv => !MacaronCore.IsMacaronMaterial(kv.Key) || (exclude != null && exclude.Contains(kv.Key)));
+            if(list.Count == 0) return list;
+            HashSet<string> shared = MacaronCore.FindExternallyReferencedAssets(avatar, list.ConvertAll(kv => AssetDatabase.GetAssetPath(kv.Key)));
+            list.RemoveAll(kv => shared.Contains(AssetDatabase.GetAssetPath(kv.Key)));
+            return list;
         }
 
         //------------------------------------------------------------------------------------------

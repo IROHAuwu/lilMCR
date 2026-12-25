@@ -9,7 +9,8 @@ namespace liltoon_MCR.ColorChanger
 {
     /// <summary>
     /// Synchronizes serialized <see cref="MacaronColorChanger"/> part-group island references and refreshes
-    /// open Color Changer windows whenever lilMCR Mesh Editor edits a mesh.
+    /// open Color Changer windows whenever lilMCR Mesh Editor edits a mesh. Material categories set by hand follow when a
+    /// tool replaces a material.
     /// </summary>
     [InitializeOnLoad]
     internal static class CCMeshEditSync
@@ -18,6 +19,8 @@ namespace liltoon_MCR.ColorChanger
         {
             MacaronMeshEditEvents.MeshEdited -= OnMeshEdited;
             MacaronMeshEditEvents.MeshEdited += OnMeshEdited;
+            MacaronMaterialEvents.MaterialsReplaced -= OnMaterialsReplaced;
+            MacaronMaterialEvents.MaterialsReplaced += OnMaterialsReplaced;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
         }
@@ -25,7 +28,52 @@ namespace liltoon_MCR.ColorChanger
         private static void OnBeforeAssemblyReload()
         {
             MacaronMeshEditEvents.MeshEdited -= OnMeshEdited;
+            MacaronMaterialEvents.MaterialsReplaced -= OnMaterialsReplaced;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+        }
+
+        private static void OnMaterialsReplaced(Transform root, IReadOnlyCollection<KeyValuePair<Material, Material>> replaced)
+        {
+            foreach (MacaronColorChanger comp in root.GetComponentsInChildren<MacaronColorChanger>(true))
+                if (!EditorUtility.IsPersistent(comp)) KeepCategories(comp, comp.Scope, replaced);
+
+            foreach (CCWindow window in Resources.FindObjectsOfTypeAll<CCWindow>())
+            {
+                GameObject target = window.Target;
+                if (target == null || !target.transform.IsChildOf(root) && !root.IsChildOf(target.transform)) continue;
+                if (window.IsDraftWindow && window.WorkingComponent != null) KeepCategories(window.WorkingComponent, target, replaced);
+            }
+        }
+
+        // The rule of the old material stays: other slots, Undo and Restore still need it.
+        private static void KeepCategories(MacaronColorChanger comp, GameObject scope, IReadOnlyCollection<KeyValuePair<Material, Material>> replaced)
+        {
+            if (scope == null || comp.materialRules == null || comp.materialRules.Length == 0) return;
+            HashSet<Material> worn = null;
+            var rules = new List<CCMaterialRule>(comp.materialRules);
+            foreach (KeyValuePair<Material, Material> pair in replaced)
+            {
+                if (pair.Key == null || pair.Value == null) continue;
+                var known = new CCSession.RuleSet(rules);
+                if (!known.TryGet(pair.Key, out CCCategory category)) continue;
+                if (known.TryGet(pair.Value, out CCCategory next) && next == category) continue;
+                string key = CCMaterials.Key(pair.Value);
+                if (rules.Exists(r => r != null && r.key == key)) continue;
+                if (worn == null)
+                {
+                    worn = new HashSet<Material>();
+                    foreach (Renderer r in scope.GetComponentsInChildren<Renderer>(true))
+                        foreach (Material m in r.sharedMaterials) worn.Add(MacaronCore.UnwrapPreviewMaterial(m));
+                }
+                if (!worn.Contains(pair.Value)) continue;
+                // Without a name: the rule is for this file only.
+                rules.Add(new CCMaterialRule { key = key, category = category });
+            }
+            if (rules.Count == comp.materialRules.Length) return;
+            Undo.RecordObject(comp, "lilMCR Material Sync Color Changer");
+            comp.materialRules = rules.ToArray();
+            if (PrefabUtility.IsPartOfPrefabInstance(comp)) PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+            EditorUtility.SetDirty(comp);
         }
 
         private static void OnMeshEdited(MacaronMeshEditEvent evt)

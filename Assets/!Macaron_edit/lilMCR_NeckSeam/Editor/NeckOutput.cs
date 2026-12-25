@@ -171,6 +171,7 @@ namespace liltoon_MCR.NeckSeam
                     PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
                     EditorUtility.SetDirty(renderer);
                 }
+                foreach (var pair in newMaterials) MacaronMaterialEvents.Notify(pair.Key.Renderer, pair.Key.Material, pair.Value);
                 foreach (var pair in newMeshes) NotifyMeshChanged(pair.Key, before[pair.Key].mesh, pair.Value.Mesh);
                 Undo.CollapseUndoOperations(group);
                 AssetDatabase.SaveAssets();

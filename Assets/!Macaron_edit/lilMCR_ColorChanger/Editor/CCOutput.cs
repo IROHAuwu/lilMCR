@@ -138,6 +138,7 @@ namespace liltoon_MCR.ColorChanger
             {
                 if(rd == null) continue;
                 Material[] mats = rd.sharedMaterials;
+                var replaced = undo ? new List<KeyValuePair<Material, Material>>() : null;
                 bool changed = false;
                 for(int i = 0; i < mats.Length; i++)
                 {
@@ -147,11 +148,14 @@ namespace liltoon_MCR.ColorChanger
                     if(own != null) { mats[i] = own.material; changed = true; }
                     else if(o != null && map.TryGetValue(o, out n)) { mats[i] = n; changed = true; }
                     else if(o != mats[i]) { mats[i] = o; changed = true; }
+                    if(undo && o != null && mats[i] != o) replaced.Add(new KeyValuePair<Material, Material>(o, mats[i]));
                 }
                 if(!changed) continue;
                 if(undo) Undo.RecordObject(rd, "lilMCR Color Changer");
                 rd.sharedMaterials = mats;
-                if(undo) PrefabUtility.RecordPrefabInstancePropertyModifications(rd);
+                if(!undo) continue;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(rd);
+                MacaronMaterialEvents.Notify(MacaronCore.FindAvatarRoot(rd.transform), replaced);
             }
         }
 

@@ -94,15 +94,18 @@ namespace lilMCR.PCSS
         private void OnEnable()
         {
             UndoHook(true);
+            switchedMaterials.Watch(() => { InvalidateBatchCache(); Repaint(); });
             InvalidateBatchCache();
             foreach(Material m in excludedSaved) if(m != null) excluded.Add(m);
         }
-        private void OnDisable() { FlushPendingDirectionSync(); UndoHook(false); }
+        private void OnDisable() { FlushPendingDirectionSync(); UndoHook(false); switchedMaterials.Stop(); }
         private void OnFocus() { InvalidateBatchCache(); }
         private void OnHierarchyChange() { InvalidateBatchCache(); Repaint(); }
-        private void OnProjectChange() { InvalidateBatchCache(); Repaint(); }
+        private void OnProjectChange() { switchedMaterials.MarkOutdated(); InvalidateBatchCache(); Repaint(); }
 
-        private List<Material> cachedPcssMaterials;
+        private List<Material> cachedPcssMaterials;     // the worn ones first
+        private readonly MacaronSwitchedMaterials switchedMaterials = new MacaronSwitchedMaterials();
+        private List<KeyValuePair<Material, Renderer>> switched = new List<KeyValuePair<Material, Renderer>>();     // PCSS materials no renderer wears
         private Light cachedPcssLight;
         private int cachedLegacyCount;
         private bool batchCacheValid;
@@ -144,6 +147,7 @@ namespace lilMCR.PCSS
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
             LilMCRPcssSetup.SaveCoverageAfterUndo();
+            switchedMaterials.MarkOutdated();
             InvalidateBatchCache();
             ReadDirection();
             Repaint();
@@ -179,6 +183,13 @@ namespace lilMCR.PCSS
             Vector3 d = Vector3.forward;
             hasDirection = avatar != null && LilMCRPcssSetup.CurrentDirection(avatar, out d);
             if(hasDirection) direction = d;
+        }
+
+        private List<Material> CollectMaterials()
+        {
+            List<Material> worn = LilMCRPcssSetup.AvatarMaterials(avatar);
+            switched = switchedMaterials.Read(avatar, new HashSet<Material>(worn)).FindAll(kv => LilMCRPcssSetup.IsPcss(kv.Key));
+            return worn.Where(LilMCRPcssSetup.IsPcss).Concat(switched.Select(kv => kv.Key)).ToList();
         }
 
         private List<Material> Targets(List<Material> all)
@@ -218,7 +229,7 @@ namespace lilMCR.PCSS
                 {
                     if(!batchCacheValid || cachedPcssMaterials == null)
                     {
-                        cachedPcssMaterials = LilMCRPcssSetup.AvatarMaterials(avatar).Where(LilMCRPcssSetup.IsPcss).ToList();
+                        cachedPcssMaterials = CollectMaterials();
                         cachedPcssLight = LilMCRPcssSetup.FindLight(avatar);
                         cachedLegacyCount = MacaronContainer.FindLegacyRootObjects(avatar).Count;
                         batchCacheValid = true;
@@ -374,7 +385,7 @@ namespace lilMCR.PCSS
                 Undo.SetCurrentGroupName("lilMCR PCSS Quality Tier");
                 int g = Undo.GetCurrentGroup();
                 MacaronCore.ApplyTier(targets, tier);
-                MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+                MacaronSwitchedMaterials.ApplyTierToAvatar(avatar, tier, excluded, switched, targets);
                 Undo.CollapseUndoOperations(g);
                 AssetDatabase.SaveAssets();
                 return;
@@ -396,7 +407,7 @@ namespace lilMCR.PCSS
             {
                 MacaronDepthSource.Ensure(avatar);
                 MacaronCore.ApplyTier(targets, tier);
-                MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+                MacaronSwitchedMaterials.ApplyTierToAvatar(avatar, tier, excluded, switched, targets);
                 MacaronLightAdjuster.SyncManagedLights(avatar);
                 MacaronPrereqCache.Invalidate();
             }

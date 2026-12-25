@@ -32,17 +32,22 @@ namespace liltoon_MCR
         //   - A copy made by an earlier run that only this avatar uses is updated in place (with Undo): Create / Update
         //     no longer leaves one more set of materials behind each time, and material-swap animations that point
         //     at the copies keep the current capture key.
+        //   - Materials that an animation clip or an MA toggle puts on get a copy too, and the clip key is moved to it. A clip
+        //     shared with another avatar keeps its material and is named in the result.
         //   - Every copy is kept in "folder" (the avatar's fixed WorldShadowMaterials folder). A copy an earlier
         //     version left in a per-generation "WorldShadow N" folder is moved there (same GUID, references stay).
         public static string Apply(GameObject avatar, string folder, Vector4? capture = null)
         {
             var copies = new Dictionary<Material, Material>();
+            var created = new List<Material>();
             var failed = new HashSet<Material>();
             var skipped = new HashSet<string>();
             Transform module = MacaronContainer.FindWorldShadow(avatar);
             Dictionary<string, Material> stored = null;     // copies already in the folder, by their source
             HashSet<Material> worn = null;                  // materials on this avatar's renderers right now
-            HashSet<string> externalPaths = CollectExternalCopyPaths(avatar, module, folder);
+            // Clips and MA Material Setter / Swap put these on a renderer in game: collected while "From" still matches the renderers.
+            List<Material> switched = SwitchedMaterials(avatar, module);
+            HashSet<string> externalPaths = CollectExternalCopyPaths(avatar, module, folder, switched);
             // An avatar that already has its receiver folder keeps it (a renamed avatar, Create / Update and Repair
             // would otherwise point at different folders and move the copies back and forth).
             folder = HomeFolder(avatar, module, folder, externalPaths);
@@ -87,7 +92,7 @@ namespace liltoon_MCR
                                 // (Batch Settings, quality tier, masks, the capture key), so it is taken as it
                                 // is. Not worn (the renderers went back to the source: Undo after an earlier
                                 // Create): it is brought up to date from the source.
-                                if(worn == null) worn = Worn(avatar, module);
+                                if(worn == null) worn = Worn(avatar, module, switched);
                                 refresh = !worn.Contains(found);
                             }
                         }
@@ -143,6 +148,7 @@ namespace liltoon_MCR
                             failed.Add(source);
                             return null;
                         }
+                        created.Add(copy);
                     }
                     RecordOrigin(copy, source);
                     copies.Add(source,copy);
@@ -150,10 +156,6 @@ namespace liltoon_MCR
                 return copy;
             }
 
-            // MA Material Setter / Swap put these on a renderer in game: collected while "From" still matches the renderers.
-            var switched = new List<Material>();
-            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(avatar))
-                if(module == null || !kv.Value.transform.IsChildOf(module)) switched.Add(MacaronCore.UnwrapPreviewMaterial(kv.Key));
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(module != null && r.transform.IsChildOf(module)) continue;
@@ -172,10 +174,26 @@ namespace liltoon_MCR
                 }
             }
             foreach(Material m in switched) if(m != null) Receiver(m);
-            MacaronCore.RemapMaterialSwitches(avatar, copies);
+            var replaced = new Dictionary<Material, Material>();
+            foreach(KeyValuePair<Material, Material> kv in copies) if(kv.Key != kv.Value) replaced.Add(kv.Key, kv.Value);
+            List<string> kept = MacaronCore.RemapAvatarClipMaterials(avatar, replaced, "Macaron World Shadow Receiver");
+            if(kept.Count > 0) MacaronCore.DeleteUnusedCopies(avatar, created);
             if(copies.Count > 0) MacaronCore.InvalidateOwnershipCache();
-            return skipped.Count == 0 ? ML.T(" 已排除角色接收世界落影。") :
-                ML.F(" 以下材質未能自動排除（不支援或已有自訂 Stencil）：{0}。這些部位仍可能收到投影；動畫切換材質亦須使用已排除版本。", string.Join(", ",skipped));
+            string result = skipped.Count == 0 ? ML.T(" 已排除角色接收世界落影。") :
+                ML.F(" 以下材質未能自動排除（不支援或已有自訂 Stencil）：{0}。這些部位仍可能收到投影。", string.Join(", ",skipped));
+            foreach(string clip in kept) result += "\n" + ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", clip);
+            return result;
+        }
+
+        // Materials that the avatar's clips and MA toggles put on its own renderers (not the World Shadow module's).
+        static List<Material> SwitchedMaterials(GameObject avatar, Transform module)
+        {
+            var result = new List<Material>();
+            var all = MacaronCore.CollectClipMaterials(avatar);
+            all.AddRange(MacaronCore.CollectSwitchedMaterials(avatar));
+            foreach(KeyValuePair<Material, Renderer> kv in all)
+                if(module == null || !kv.Value.transform.IsChildOf(module)) result.Add(MacaronCore.UnwrapPreviewMaterial(kv.Key));
+            return result;
         }
 
         const string CopyTag = "MCR_WSR";               // override tag "1" on every receiver copy
@@ -219,12 +237,12 @@ namespace liltoon_MCR
         }
 
         // Collects all candidate _WSR copies (on avatar + stored in candidate folders) and queries cross-avatar ownership once.
-        static HashSet<string> CollectExternalCopyPaths(GameObject avatar, Transform module, string defaultFolder)
+        static HashSet<string> CollectExternalCopyPaths(GameObject avatar, Transform module, string defaultFolder, List<Material> switched)
         {
             var candidateFolders = new HashSet<string>(System.StringComparer.Ordinal);
             if(!string.IsNullOrEmpty(defaultFolder)) candidateFolders.Add(defaultFolder);
             var candidatePaths = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach(Material m in Worn(avatar, module))
+            foreach(Material m in Worn(avatar, module, switched))
             {
                 if(!IsOwnCopy(m)) continue;
                 string mp = AssetDatabase.GetAssetPath(m);
@@ -321,8 +339,8 @@ namespace liltoon_MCR
             return m.GetTag(CopyTag, false, "") == "1" || CopySuffixPattern.IsMatch(m.name);
         }
 
-        // Materials on the avatar's own renderers (not the World Shadow module's) and those its MA toggles switch to.
-        static HashSet<Material> Worn(GameObject avatar, Transform module)
+        // Materials on the avatar's own renderers (not the World Shadow module's) and those its clips and MA toggles switch to.
+        static HashSet<Material> Worn(GameObject avatar, Transform module, List<Material> switched)
         {
             var worn = new HashSet<Material>();
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
@@ -330,7 +348,7 @@ namespace liltoon_MCR
                 if(module != null && r.transform.IsChildOf(module)) continue;
                 foreach(Material m in r.sharedMaterials) if(m != null) worn.Add(m);
             }
-            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(avatar)) worn.Add(kv.Key);
+            foreach(Material m in switched) if(m != null) worn.Add(m);
             return worn;
         }
 

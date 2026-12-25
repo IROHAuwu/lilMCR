@@ -228,7 +228,7 @@ namespace liltoon_MCR
             new[] { "找不到 WorldShadow Shader。", "WorldShadow shader was not found.", "WorldShadow シェーダーが見つかりません。", "WorldShadow 셰이더를 찾을 수 없습니다." },
             new[] { "世界落影需要角色根物件使用正值等比例縮放。", "World Shadow requires a positive, uniform scale on the avatar root.", "ワールド影には、アバターのルートを正の値で均等にスケールする必要があります。", "월드 그림자는 아바타 루트가 양수의 균일한 스케일이어야 합니다." },
             new[] { " 已排除角色接收世界落影。", " The avatar is excluded from receiving world shadows.", " アバターへのワールド影の重ね描きを除外しました。", " 아바타가 월드 그림자를 받지 않도록 제외했습니다." },
-            new[] { " 以下材質未能自動排除（不支援或已有自訂 Stencil）：{0}。這些部位仍可能收到投影；動畫切換材質亦須使用已排除版本。", " These materials could not be excluded automatically (unsupported or custom stencil): {0}. They may still receive projection; material-swap animations must also use excluded copies.", " 次のマテリアルは自動除外できません（非対応または独自の Stencil）：{0}。これらの部位には影が投影される可能性があります。マテリアル切替アニメーションにも除外済みのコピーを使用してください。", " 다음 머티리얼은 자동으로 제외하지 못했습니다 (미지원 또는 사용자 지정 스텐실): {0}. 이 부분에는 여전히 투영이 생길 수 있으며, 머티리얼 교체 애니메이션도 제외된 복사본을 사용해야 합니다." },
+            new[] { " 以下材質未能自動排除（不支援或已有自訂 Stencil）：{0}。這些部位仍可能收到投影。", " These materials could not be excluded automatically (unsupported or custom stencil): {0}. They may still receive projection.", " 次のマテリアルは自動除外できません（非対応または独自の Stencil）：{0}。これらの部位には影が投影される可能性があります。", " 다음 머티리얼은 자동으로 제외하지 못했습니다 (미지원 또는 사용자 지정 스텐실): {0}. 이 부분에는 여전히 투영이 생길 수 있습니다." },
             new[] { " 未安裝 Modular Avatar：僅建立投影，沒有遊戲內開關。", " Modular Avatar is not installed: projection only, without in-game controls.", " Modular Avatar が未導入のため、投影のみを作成しました。ゲーム内操作はありません。", " Modular Avatar가 설치되지 않음: 투영만 생성하며 게임 내 스위치는 없습니다." },
             new[] { "開關", "On / off", "オン・オフ", "켜기 / 끄기" },
             new[] { "方向（360°）", "Direction (360°)", "方向（360°）", "방향 (360°)" },

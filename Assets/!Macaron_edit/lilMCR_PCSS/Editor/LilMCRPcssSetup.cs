@@ -1056,22 +1056,18 @@ namespace lilMCR.PCSS
 
             // Reach: farthest object-space origin of a renderer (what the shader compares against) plus a margin.
             // Use the worst-case sphere distance (centerWS -> origin + distance) so rotating the spherical pivot
-            // to any angle in game never drops shadows on distant sub-meshes, and normalize by each renderer's
-            // world X-axis scale so the shader's scale-adjusted reach stays valid under runtime Avatar Scaling.
+            // to any angle in game never drops shadows on distant sub-meshes. The shader multiplies the reach with the
+            // scale in the object matrix: only a MeshRenderer has one there, a skinned mesh none whatever its bones'
+            // scale is (its reach follows Avatar Scaling through the build pass, MacaronRimGradientPass).
             float reach = 0f;
             foreach(Renderer r in TargetRenderers(avatar))
             {
                 Transform t = ObjectSpaceTransform(r);
                 float dist = Mathf.Max(Vector3.Distance(t.position, lightWS), Vector3.Distance(t.position, centerWS) + distance);
-                float scaleX = Mathf.Max(t.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
+                float scaleX = r is SkinnedMeshRenderer ? 1f : Mathf.Max(t.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
                 reach = Mathf.Max(reach, (dist + ReachMargin) / scaleX);
             }
-            if(reach <= 0f)
-            {
-                float rootScale = Mathf.Max(avatar.transform.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
-                reach = (distance + radius + ReachMargin) / rootScale;
-            }
-            return reach;
+            return reach > 0f ? reach : distance + radius + ReachMargin;
         }
 
         // Computed once per avatar (it walks the renderers) and written to every material.

@@ -7,18 +7,21 @@ namespace liltoon_MCR.Indent
 {
     /// <summary>
     /// Synchronizes lilMCR Skin Press (<see cref="MacaronIndent"/>) renderer and material slot settings
-    /// whenever lilMCR Mesh Editor edits, detaches, mirrors, or restores an avatar mesh.
-    /// Runs inside Mesh Editor's active Undo group so a single Ctrl+Z reverts mesh and Skin Press state atomically.
+    /// whenever lilMCR Mesh Editor edits, detaches, mirrors, or restores an avatar mesh, or a tool replaces a material.
+    /// Runs inside the active Undo group of that tool so a single Ctrl+Z reverts it and the Skin Press state atomically.
     /// </summary>
     [InitializeOnLoad]
     internal static class MacaronIndentMeshEditSync
     {
         private const string UndoLabel = "lilMCR Mesh Edit Sync Skin Press";
+        private const string MaterialUndoLabel = "lilMCR Material Sync Skin Press";
 
         static MacaronIndentMeshEditSync()
         {
             MacaronMeshEditEvents.MeshEdited -= OnMeshEdited;
             MacaronMeshEditEvents.MeshEdited += OnMeshEdited;
+            MacaronMaterialEvents.MaterialsReplaced -= OnMaterialsReplaced;
+            MacaronMaterialEvents.MaterialsReplaced += OnMaterialsReplaced;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
         }
@@ -26,7 +29,38 @@ namespace liltoon_MCR.Indent
         private static void OnBeforeAssemblyReload()
         {
             MacaronMeshEditEvents.MeshEdited -= OnMeshEdited;
+            MacaronMaterialEvents.MaterialsReplaced -= OnMaterialsReplaced;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+        }
+
+        // The setting of a slot names its material. It goes on with the new one only where the slot really holds it now.
+        private static void OnMaterialsReplaced(Transform root, IReadOnlyCollection<KeyValuePair<Material, Material>> replaced)
+        {
+            bool changed = false;
+            foreach (MacaronIndent comp in root.GetComponentsInChildren<MacaronIndent>(true))
+            {
+                if (comp.materialSlots == null || EditorUtility.IsPersistent(comp)) continue;
+                bool recorded = false;
+                foreach (MacaronIndent.MaterialSlotSetting entry in comp.materialSlots)
+                {
+                    if (entry == null || entry.renderer == null || entry.source == null) continue;
+                    foreach (KeyValuePair<Material, Material> pair in replaced)
+                    {
+                        if (pair.Key != entry.source || !MacaronMaterialEvents.Holds(entry.renderer, entry.slot, pair.Value)) continue;
+                        if (!recorded) Undo.RecordObject(comp, MaterialUndoLabel);
+                        recorded = true;
+                        entry.source = pair.Value;
+                        break;
+                    }
+                }
+                if (!recorded) continue;
+                if (PrefabUtility.IsPartOfPrefabInstance(comp)) PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+                EditorUtility.SetDirty(comp);
+                changed = true;
+            }
+            if (!changed) return;
+            RepaintWindows();
+            if (MacaronIndentPreview.Enabled) MacaronIndentPreview.RefreshActivePreview();
         }
 
         private static void OnMeshEdited(MacaronMeshEditEvent evt)

@@ -453,6 +453,7 @@ namespace Chromaloom
                 foreach(int i in g.slots)mats[i]=copy;
                 Undo.RecordObject(mesh,"PhotoCraft");mesh.sharedMaterials=mats;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(mesh);
+                liltoon_MCR.MacaronMaterialEvents.Notify(mesh,g.original,copy);
                 foreach(var c in g.channels)c.Clear();
                 ReleaseCanvas();g.Init(copy);g.dirty=false;g.tab=0;focus=null;ClearUndo();
                 message=L("已套用   ","適用しました   ")+path;

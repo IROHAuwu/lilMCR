@@ -1,8 +1,15 @@
 #if UNITY_EDITOR
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.Rendering;
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
+using VRC.SDK3.Avatars.Components;
+#endif
 
 namespace liltoon_MCR
 {
@@ -23,6 +30,8 @@ namespace liltoon_MCR
         private DefaultAsset folder;
 
         private readonly List<Material> targets = new List<Material>();
+        private readonly MacaronSwitchedMaterials switchedMaterials = new MacaronSwitchedMaterials();
+        private List<KeyValuePair<Material, Renderer>> switched = new List<KeyValuePair<Material, Renderer>>();     // the targets no renderer wears
         private readonly HashSet<Material> excluded = new HashSet<Material>();
         private List<Material> excludedSaved = new List<Material>();     // survives a script reload like avatar; a HashSet does not
         private bool targetsDirty = true;
@@ -87,6 +96,7 @@ namespace liltoon_MCR
         {
             targetsDirty = true;
             UndoHook(true);
+            switchedMaterials.Watch(() => { if(source == Source.Avatar) { targetsDirty = true; Repaint(); } });
             foreach(Material m in excludedSaved) if(m != null) excluded.Add(m);
         }
         // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
@@ -102,6 +112,7 @@ namespace liltoon_MCR
         {
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
+            switchedMaterials.MarkOutdated();
             targetsDirty = true;
             mixedCache.Clear();
             Repaint();
@@ -129,13 +140,14 @@ namespace liltoon_MCR
         {
             FlushPendingShadowDirSync();
             UndoHook(false);
+            switchedMaterials.Stop();
             if(work != null) DestroyImmediate(work);
             work = null;
             if(MacaronIndentBridge.OnUnifiedWindowClosed != null) MacaronIndentBridge.OnUnifiedWindowClosed();
         }
         // Only the avatar source depends on the hierarchy; folder / project sources are rescanned on project changes.
         private void OnHierarchyChange() { if(source == Source.Avatar) { targetsDirty = true; Repaint(); } }
-        private void OnProjectChange() { targetsDirty = true; Repaint(); }
+        private void OnProjectChange() { switchedMaterials.MarkOutdated(); targetsDirty = true; Repaint(); }
         private void OnFocus() { MacaronPrereqCache.MarkDepthUseDirty(); }
 
         private bool EnsureWork()
@@ -501,6 +513,9 @@ namespace liltoon_MCR
                 if(choice == 0) MacaronDepthSource.InstallAndSync(avatar);
                 else keepPcssOnly = true;
             }
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR Quality Tier");
+            int group = Undo.GetCurrentGroup();
             List<Material> mats = ActiveTargets();
             int n = MacaronCore.ApplyTier(mats, tier);
             if(keepPcssOnly && mats.Count > 0)
@@ -516,9 +531,10 @@ namespace liltoon_MCR
                     EditorUtility.SetDirty(m);
                 }
             }
-            if(source == Source.Avatar) MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+            if(source == Source.Avatar) MacaronSwitchedMaterials.ApplyTierToAvatar(avatar, tier, excluded, switched, mats);
             if(source == Source.Avatar && avatar != null) MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
             else MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(mats);
+            Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             mixedCache.Clear();
             LoadFromFirstTarget();
@@ -856,6 +872,7 @@ namespace liltoon_MCR
         {
             targets.Clear();
             lilTargets.Clear();
+            switched.Clear();
             HashSet<Material> seen = new HashSet<Material>();
 
             if(source == Source.Avatar)
@@ -865,6 +882,9 @@ namespace liltoon_MCR
                 {
                     foreach(Material m in r.sharedMaterials) AddTarget(MacaronCore.UnwrapPreviewMaterial(m), seen);
                 }
+                // Last: the rows show the values of a worn material.
+                switched = switchedMaterials.Read(avatar, seen);
+                foreach(KeyValuePair<Material, Renderer> kv in switched) AddTarget(kv.Key);
                 return;
             }
 
@@ -890,7 +910,11 @@ namespace liltoon_MCR
         // Macaron materials -> targets; other lilToon materials -> lilTargets (only used by "lilToon 標準設定").
         private void AddTarget(Material m, HashSet<Material> seen)
         {
-            if(m == null || !seen.Add(m)) return;
+            if(m != null && seen.Add(m)) AddTarget(m);
+        }
+
+        private void AddTarget(Material m)
+        {
             if(MacaronCore.IsMacaronMaterial(m)) targets.Add(m);
             else if(MacaronCore.IsLilToonMaterial(m)) lilTargets.Add(m);
         }
@@ -1034,7 +1058,13 @@ namespace liltoon_MCR
             if(propName == "_MCR_UzuEnable" && work.GetFloat(propName) > 0.5f && source == Source.Avatar && avatar != null
                 && !MacaronUzumore.IsSetUp(mats))
             {
-                Debug.Log("[lilMCR] " + avatar.name + "\n" + MacaronUzumore.Setup(avatar, excluded));
+                // Worn and switched ones apart: a switched material without the values must not reset those of the worn ones.
+                int group = Undo.GetCurrentGroup();
+                HashSet<Material> notWorn = MacaronSwitchedMaterials.With(excluded, switched);
+                if(!MacaronUzumore.IsSetUp(mats.Where(m => !notWorn.Contains(m))))
+                    Debug.Log("[lilMCR] " + avatar.name + "\n" + MacaronUzumore.Setup(avatar, notWorn));
+                MacaronUzumore.SetUp(avatar, switched.FindAll(kv => mats.Contains(kv.Key) && !MacaronUzumore.IsSetUp(new[] { kv.Key })));
+                Undo.CollapseUndoOperations(group);
                 LoadFromFirstTarget();
             }
 
@@ -1047,7 +1077,7 @@ namespace liltoon_MCR
 
             // Offset Rim: its direction and its height gradient use the avatar's axis and height.
             if(source == Source.Avatar && avatar != null && (propName == MacaronCore.PropRimGradient || propName == "_MCR_OffsetRimSpace"))
-                MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                WriteAvatarBasis(mats);
 
             // Direction changed on an avatar: refresh its axis too.
             if(IsDirectionProp(propName) || propName == "_MCR_ShadowEnable")
@@ -1055,7 +1085,7 @@ namespace liltoon_MCR
                 if(source == Source.Avatar && avatar != null)
                 {
                     if(IsDirectionProp(propName))
-                        MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                        WriteAvatarBasis(mats);
                     if(propName != MacaronCore.PropShadowDirection)
                         MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
                 }
@@ -1190,7 +1220,7 @@ namespace liltoon_MCR
             }
             if(source == Source.Avatar && avatar != null)
             {
-                MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                WriteAvatarBasis(mats);
                 MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
             }
             else
@@ -1243,14 +1273,206 @@ namespace liltoon_MCR
             status = ML.F("{0} 個材質已重置為預設值。", mats.Count);
         }
 
+        private int WriteAvatarBasis(List<Material> mats)
+        {
+            var only = new HashSet<Material>(mats);
+            return MacaronCore.WriteAvatarBasisForAvatar(avatar, only) + MacaronSwitchedMaterials.WriteAvatarBasis(avatar, switched.FindAll(kv => only.Contains(kv.Key)));
+        }
+
         private void RefreshAxis()
         {
             List<Material> mats = ActiveTargets();
             if(avatar == null || mats.Count == 0) return;
             Undo.RecordObjects(mats.ToArray(), "lilMCR Refresh Avatar Axis");
-            int n = MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+            int n = WriteAvatarBasis(mats);
             AssetDatabase.SaveAssets();
             status = ML.F("已重新偵測 {0} 個材質的角色方向。", n);
+        }
+    }
+
+    /// <summary>
+    /// Materials that only an animation clip or an MA Material Setter / Swap puts on an avatar, each with the renderer that
+    /// gets it. An instance is the cache of one window: it reads the clips again only when one of them, a controller or a
+    /// component that brings them changes.
+    /// </summary>
+    public sealed class MacaronSwitchedMaterials
+    {
+        // One material key. The renderer is looked up on every read, so moved, new and deleted objects need no new clip walk.
+        private struct Key : IEquatable<Key>
+        {
+            public Transform Root;
+            public string Path;
+            public Type Type;
+            public Material Material;
+            public bool Equals(Key o) { return ReferenceEquals(Root, o.Root) && ReferenceEquals(Material, o.Material) && Type == o.Type && Path == o.Path; }
+            public override bool Equals(object o) { return o is Key && Equals((Key)o); }
+            public override int GetHashCode() { return (Path.GetHashCode() * 397) ^ RuntimeHelpers.GetHashCode(Material); }
+        }
+
+        private static readonly HashSet<string> SourceComponents = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Animator", "VRCAvatarDescriptor", "ModularAvatarMergeAnimator", "ModularAvatarMergeBlendTree",
+            "ModularAvatarMaterialSetter", "ModularAvatarMaterialSwap",
+        };
+
+        private GameObject avatar;
+        private bool outdated = true;
+        private Action changed;
+        private List<UnityEngine.Object> sources = new List<UnityEngine.Object>();
+        private readonly HashSet<AnimationClip> clips = new HashSet<AnimationClip>();
+        private readonly List<Key> keys = new List<Key>();
+
+        /// <summary>Starts to follow changes (onChanged: the list may be another one now). Call Stop when the window closes.</summary>
+        public void Watch(Action onChanged)
+        {
+            Stop();
+            changed = onChanged;
+            ObjectChangeEvents.changesPublished += OnChanges;
+        }
+
+        public void Stop()
+        {
+            ObjectChangeEvents.changesPublished -= OnChanges;
+            changed = null;
+        }
+
+        /// <summary>The next Read reads the clips again (project change, Undo).</summary>
+        public void MarkOutdated() { outdated = true; }
+
+        /// <summary>The switched materials that are not in known yet; they are added to it. Pass the materials the renderers wear.</summary>
+        public List<KeyValuePair<Material, Renderer>> Read(GameObject target, HashSet<Material> known)
+        {
+            var result = new List<KeyValuePair<Material, Renderer>>();
+            if(target == null) return result;
+            List<UnityEngine.Object> current = Sources(target);
+            if(outdated || avatar != target || !current.SequenceEqual(sources))
+            {
+                avatar = target;
+                sources = current;
+                ReadClips();
+                outdated = false;
+            }
+            foreach(Key key in keys)
+            {
+                if(key.Material == null || key.Root == null || known.Contains(key.Material)) continue;
+                Transform t = key.Path.Length == 0 ? key.Root : key.Root.Find(key.Path);
+                Component r = t != null ? t.GetComponent(key.Type) : null;
+                if(!(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
+                known.Add(key.Material);
+                result.Add(new KeyValuePair<Material, Renderer>(key.Material, (Renderer)r));
+            }
+            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(target))
+                if(known.Add(kv.Key)) result.Add(kv);
+            return result;
+        }
+
+        private void ReadClips()
+        {
+            clips.Clear();
+            keys.Clear();
+            var seen = new HashSet<Key>();
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
+            {
+                clips.Add(scoped.Clip);
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(b.type) || !b.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
+                    foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(scoped.Clip, b))
+                    {
+                        Material m = k.value as Material;
+                        if(m == null) continue;
+                        var key = new Key { Root = scoped.PathRoot, Path = b.path ?? string.Empty, Type = b.type, Material = m };
+                        if(seen.Add(key)) keys.Add(key);
+                    }
+                }
+            }
+        }
+
+        // The controllers and motions CollectAvatarScopedAnimationClips starts from, and the components that hold them: a prefab
+        // that is put on again brings the same controller with other objects.
+        private static List<UnityEngine.Object> Sources(GameObject target)
+        {
+            var list = new List<UnityEngine.Object>();
+            void Add(Component holder, object o)
+            {
+                if(!(o is UnityEngine.Object source) || source == null) return;
+                list.Add(holder);
+                list.Add(source);
+            }
+            foreach(Animator a in target.GetComponentsInChildren<Animator>(true)) Add(a, a.runtimeAnimatorController);
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
+            foreach(VRCAvatarDescriptor d in target.GetComponentsInChildren<VRCAvatarDescriptor>(true))
+            {
+                if(d.baseAnimationLayers != null) foreach(VRCAvatarDescriptor.CustomAnimLayer layer in d.baseAnimationLayers) Add(d, layer.animatorController);
+                if(d.specialAnimationLayers != null) foreach(VRCAvatarDescriptor.CustomAnimLayer layer in d.specialAnimationLayers) Add(d, layer.animatorController);
+            }
+#endif
+            Type merge = MacaronLightAdjuster.MAType("ModularAvatarMergeAnimator");
+            if(merge != null) foreach(Component c in target.GetComponentsInChildren(merge, true)) Add(c, MacaronLightAdjuster.GetMember(c, "animator"));
+            foreach(Component c in MacaronCore.MergeMotions(target)) Add(c, MacaronCore.ReadMergeMotion(c));
+            return list;
+        }
+
+        private void OnChanges(ref ObjectChangeEventStream stream)
+        {
+            if(avatar == null) return;
+            for(int i = 0; i < stream.length; i++)
+            {
+                int id;
+                switch(stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeAssetObjectProperties:
+                        stream.GetChangeAssetObjectPropertiesEvent(i, out ChangeAssetObjectPropertiesEventArgs asset);
+                        id = asset.instanceId;
+                        break;
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out ChangeGameObjectOrComponentPropertiesEventArgs component);
+                        id = component.instanceId;
+                        break;
+                    default: continue;
+                }
+                if(!Matters(EditorUtility.InstanceIDToObject(id))) continue;
+                outdated = true;
+                if(changed != null) changed();
+                return;
+            }
+        }
+
+        private bool Matters(UnityEngine.Object o)
+        {
+            if(o is AnimationClip clip) return clips.Contains(clip);
+            if(o is Motion || o is RuntimeAnimatorController || o is AnimatorStateMachine || o is AnimatorState) return true;
+            return o is Component c && SourceComponents.Contains(c.GetType().Name) && c.transform.IsChildOf(avatar.transform);
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Per-avatar values of switched materials
+
+        /// <summary>MacaronCore.ApplyTierToAvatar after ApplyTier(targets), where targets has materials of switched as well.</summary>
+        public static void ApplyTierToAvatar(GameObject avatar, int tier, ICollection<Material> exclude, List<KeyValuePair<Material, Renderer>> switched, ICollection<Material> targets)
+        {
+            MacaronCore.ApplyTierToAvatar(avatar, tier, With(exclude, switched));
+            MacaronUzumore.SetUp(avatar, switched.FindAll(kv => targets.Contains(kv.Key)));
+        }
+
+        internal static HashSet<Material> With(IEnumerable<Material> materials, List<KeyValuePair<Material, Renderer>> switched)
+        {
+            var all = new HashSet<Material>(materials);
+            foreach(KeyValuePair<Material, Renderer> kv in switched) all.Add(kv.Key);
+            return all;
+        }
+
+        /// <summary>MacaronCore.WriteAvatarBasisForAvatar for known pairs. Returns the count.</summary>
+        internal static int WriteAvatarBasis(GameObject avatar, ICollection<KeyValuePair<Material, Renderer>> materials)
+        {
+            if(avatar == null || materials.Count == 0) return 0;
+            float bodyHeight = MacaronUzumore.BodyHeight(avatar);
+            foreach(KeyValuePair<Material, Renderer> kv in materials)
+            {
+                MacaronCore.WriteAvatarBasis(kv.Key, kv.Value, avatar.transform, bodyHeight);
+                EditorUtility.SetDirty(kv.Key);
+            }
+            return materials.Count;
         }
     }
 }

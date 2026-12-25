@@ -85,12 +85,11 @@ namespace lilMCR.EdgeFade
             var candidatePaths = new HashSet<string>(StringComparer.Ordinal);
             for (int sm = slotStart; sm <= slotEnd; sm++)
             {
-                Material mat = mats[sm];
-                if (mat == null) continue;
+                if (mats[sm] == null) continue;
+                EdgeFadeApply.AppliedInfo info = EdgeFadeApply.FindInfo(mats[sm], out Material mat);
+                if (info == null) continue;
                 string matPath = AssetDatabase.GetAssetPath(mat);
                 if (!EdgeFadeApply.IsOutput(matPath)) continue;
-                EdgeFadeApply.AppliedInfo info = EdgeFadeApply.ReadInfo(mat);
-                if (info == null) continue;
                 candidates.Add(new SlotCandidate
                 {
                     Slot = sm,

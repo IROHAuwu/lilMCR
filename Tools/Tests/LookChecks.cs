@@ -418,13 +418,171 @@ public static class LookChecks
             LilMCRPcssSetup.Apply(root);
             check(root, materials);
         }
+        finally { DestroyPcssAvatar(root); }
+    }
+
+    static void DestroyPcssAvatar(GameObject root)
+    {
+        LilMCRPcssSetup.Remove(root, true);
+        AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(root));
+        if (AssetDatabase.IsValidFolder(LilMCRPcssSetup.AssetFolder) && AssetDatabase.FindAssets("", new[] { LilMCRPcssSetup.AssetFolder }).Length == 0)
+            AssetDatabase.DeleteAsset(LilMCRPcssSetup.AssetFolder);
+        Object.DestroyImmediate(root);
+    }
+
+    // Skinned cubes of 1 m on a hip bone 0.75 m above the ground, below an armature of the given scale.
+    static GameObject SkinnedPcssAvatar(string name, float armatureScale, params KeyValuePair<string, Material>[] parts)
+    {
+        var root = new GameObject(name, typeof(VRC.SDK3.Avatars.Components.VRCAvatarDescriptor), typeof(Animator));
+        var armature = new GameObject("Armature").transform;
+        armature.SetParent(root.transform, false);
+        armature.localScale = Vector3.one * armatureScale;
+        var hips = new GameObject("Hips").transform;
+        hips.SetParent(armature, false);
+        hips.position = new Vector3(0f, 0.75f, 0f);
+        string path = Folder + "/Skinned" + armatureScale + ".asset";
+        var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        if (mesh == null)
+        {
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            mesh = Object.Instantiate(cube.GetComponent<MeshFilter>().sharedMesh);
+            Object.DestroyImmediate(cube);
+            mesh.boneWeights = Enumerable.Repeat(new BoneWeight { weight0 = 1f }, mesh.vertexCount).ToArray();
+            mesh.bindposes = new[] { Matrix4x4.Scale(Vector3.one / armatureScale) };
+            AssetDatabase.CreateAsset(mesh, path);
+        }
+        foreach (var part in parts)
+        {
+            var r = new GameObject(part.Key).AddComponent<SkinnedMeshRenderer>();
+            r.transform.SetParent(root.transform, false);
+            r.sharedMesh = mesh; r.bones = new[] { hips }; r.rootBone = hips; r.sharedMaterial = part.Value;
+            r.localBounds = new Bounds(Vector3.zero, Vector3.one / armatureScale);
+        }
+        return root;
+    }
+
+    // What the hips need for every direction of the light, in meters: the object matrix of a skinned mesh has no scale.
+    static float NeededPcssReach(GameObject avatar)
+    {
+        Vector3 hips = avatar.transform.Find("Armature/Hips").position, light = LilMCRPcssSetup.FindLight(avatar).transform.position, center = LilMCRPcssSetup.FindRig(avatar).position;
+        return Mathf.Max(Vector3.Distance(hips, light), Vector3.Distance(hips, center) + Vector3.Distance(center, light)) + 0.75f;
+    }
+
+    static void PcssReachOfScaledAvatars()
+    {
+        foreach (var scale in new[] { new Vector2(1f, 1f), new Vector2(100f, 1f), new Vector2(1f, 1.5f), new Vector2(1f, 2f), new Vector2(100f, 0.5f) })
+        {
+            Material m = New(Pcss);
+            AssetDatabase.CreateAsset(m, AssetDatabase.GenerateUniqueAssetPath(Folder + "/PcssReach.mat"));
+            GameObject root = SkinnedPcssAvatar("LookPcssReachAvatar", scale.x, new KeyValuePair<string, Material>("Body", m));
+            try
+            {
+                root.transform.localScale = Vector3.one * scale.y;
+                LilMCRPcssSetup.Apply(root);
+                float reach = m.GetFloat("_lilMCRPCSS_Reach"), needed = NeededPcssReach(root);
+                Require(Mathf.Abs(reach - needed) < 0.001f, "armature x" + scale.x + ", avatar x" + scale.y + ": reach " + reach + " instead of " + needed);
+            }
+            finally { DestroyPcssAvatar(root); }
+        }
+    }
+
+    // Build of an avatar set up by a version that divided the reach by the scale of the bones: corrected on the copy, and
+    // range and reach follow ScaleFactor. "Bare" gets a PCSS material only by a clip, the reach of "Own" is animated by the user.
+    static void PcssScaleBuild()
+    {
+        const string layerName = "lilMCR PCSS Scale", reachCurve = "material._lilMCRPCSS_Reach";
+        const VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType FX = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX;
+        Material worn = New(Pcss), clipped = New(Pcss), plain = new Material(Shader.Find("Standard"));
+        AssetDatabase.CreateAsset(worn, Folder + "/PcssScaleWorn.mat");
+        AssetDatabase.CreateAsset(clipped, Folder + "/PcssScaleClipped.mat");
+        AssetDatabase.CreateAsset(plain, Folder + "/PcssScalePlain.mat");
+        GameObject root = SkinnedPcssAvatar("LookPcssScaleAvatar", 100f, new KeyValuePair<string, Material>("Worn", worn),
+            new KeyValuePair<string, Material>("Bare", plain), new KeyValuePair<string, Material>("Own", worn));
+        GameObject built = null;
+        try
+        {
+            GameObject prop = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            prop.name = "Prop"; prop.transform.SetParent(root.transform, false);
+            prop.transform.localPosition = new Vector3(0f, 0.75f, 0f); prop.transform.localScale = Vector3.one * 0.2f;
+            prop.GetComponent<Renderer>().sharedMaterial = worn;
+
+            var clip = new AnimationClip { name = "PcssScale" };
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("Bare", typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0f, value = clipped } });
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Own", typeof(SkinnedMeshRenderer), reachCurve), AnimationCurve.Constant(0f, 1f, 7f));
+            AssetDatabase.CreateAsset(clip, Folder + "/PcssScale.anim");
+            var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/PcssScale.controller");
+            controller.AddMotion(clip);
+            var boolScale = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/PcssScaleBool.controller");
+            boolScale.AddParameter("ScaleFactor", AnimatorControllerParameterType.Bool);
+            var descriptor = root.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            descriptor.customizeAnimationLayers = true;
+            descriptor.specialAnimationLayers = new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+            Func<RuntimeAnimatorController, VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[]> layers = c => new[] {
+                new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer { type = FX, animatorController = c, isDefault = c == null } };
+            descriptor.baseAnimationLayers = layers(controller);
+            LilMCRPcssSetup.Apply(root);
+            float needed = NeededPcssReach(root);
+            foreach (Material m in new[] { worn, clipped })
+            {
+                Require(LilMCRPcssSetup.IsPcss(m) && Mathf.Abs(m.GetFloat("_lilMCRPCSS_Reach") - needed) < 0.001f, "Apply: " + m.name);
+                m.SetFloat("_lilMCRPCSS_Reach", needed / 100f);
+            }
+            var files = new Object[] { worn, clipped, plain, clip };
+            Func<string> stored = () => string.Join("\n", files.Select(f => EditorJsonUtility.ToJson(f)));
+            string before = stored();
+
+            Func<Action<GameObject>, AnimatorController> build = change =>
+            {
+                if (built != null) Object.DestroyImmediate(built);
+                built = Object.Instantiate(root);
+                change(built);
+                nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(built);
+                Require(stored() == before, "a file of the project was changed");
+                return built.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == FX).animatorController as AnimatorController;
+            };
+            Func<string, float> reachOf = name => built.transform.Find(name).GetComponent<Renderer>().sharedMaterial.GetFloat("_lilMCRPCSS_Reach");
+
+            AnimatorController fx = build(a => { });
+            Require(Mathf.Abs(reachOf("Worn") - needed) < 0.001f, "the build keeps a reach of " + reachOf("Worn") + " instead of " + needed);
+            var swapped = fx.animationClips.Distinct().SelectMany(c => AnimationUtility.GetObjectReferenceCurveBindings(c).SelectMany(b => AnimationUtility.GetObjectReferenceCurve(c, b)))
+                .Select(k => k.value as Material).Where(m => m != null && LilMCRPcssSetup.IsPcss(m)).ToArray();
+            Require(swapped.Length > 0 && swapped.All(m => Mathf.Abs(m.GetFloat("_lilMCRPCSS_Reach") - needed) < 0.001f), "reach of the material in the clip");
+            Light light = LilMCRPcssSetup.FindLight(built);
+            string lightPath = AnimationUtility.CalculateTransformPath(light.transform, built.transform);
+            var tree = (BlendTree)fx.layers.Single(l => l.name == layerName).stateMachine.defaultState.motion;
+            Require(tree.blendParameter == "ScaleFactor" && fx.parameters.Single(p => p.name == "ScaleFactor").defaultFloat == 1f, "scale parameter");
+            Require(tree.children.Length == 2, "end points of the scale");
+            foreach (ChildMotion child in tree.children)
+            {
+                var end = (AnimationClip)child.motion;
+                EditorCurveBinding[] curves = AnimationUtility.GetCurveBindings(end);
+                string[] names = curves.Select(b => b.path + " " + b.propertyName).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                string[] want = new[] { "Bare " + reachCurve, "Worn " + reachCurve, lightPath + " m_Range" }.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                Require(names.SequenceEqual(want), "scaled values: " + string.Join(", ", names));
+                foreach (EditorCurveBinding b in curves)
+                {
+                    float value = AnimationUtility.GetEditorCurve(end, b).Evaluate(0f), one = b.path == lightPath ? light.range : needed, now;
+                    Require(Mathf.Abs(value - one * child.threshold) <= 0.001f * child.threshold, b.path + " at scale " + child.threshold + ": " + value);
+                    if (b.path != "Bare") Require(AnimationUtility.GetFloatValue(built, b, out now) && Mathf.Abs(now - one) < 0.001f, "Unity does not know " + b.path + " " + b.propertyName);
+                }
+            }
+
+            fx = build(a => a.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>().baseAnimationLayers = layers(null));
+            Require(fx != null && fx.layers.Any(l => l.name == layerName), "no FX layer: the light does not follow the avatar scale");
+
+            fx = build(a => a.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>().baseAnimationLayers = layers(boolScale));
+            Require(fx.layers.All(l => l.name != layerName) && fx.parameters.Single(p => p.name == "ScaleFactor").type == AnimatorControllerParameterType.Bool, "a ScaleFactor of another type");
+            Require(Mathf.Abs(reachOf("Worn") - needed) < 0.001f, "reach without the scale layer: " + reachOf("Worn"));
+
+            fx = build(a => Object.DestroyImmediate(LilMCRPcssSetup.FindRig(a).gameObject));
+            Require(fx.layers.All(l => l.name != layerName) && fx.parameters.All(p => p.name != "ScaleFactor"), "an avatar without the light got the scale layer");
+            Require(Mathf.Approximately(reachOf("Worn"), needed / 100f), "an avatar without the light got another reach");
+        }
         finally
         {
-            LilMCRPcssSetup.Remove(root, true);
-            AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(root));
-            if (AssetDatabase.IsValidFolder(LilMCRPcssSetup.AssetFolder) && AssetDatabase.FindAssets("", new[] { LilMCRPcssSetup.AssetFolder }).Length == 0)
-                AssetDatabase.DeleteAsset(LilMCRPcssSetup.AssetFolder);
-            Object.DestroyImmediate(root);
+            if (built != null) Object.DestroyImmediate(built);
+            DestroyPcssAvatar(root);
         }
     }
 
@@ -1288,7 +1446,7 @@ public static class LookChecks
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
                 ShadowPassesKnowTheFog, BlackLightLeavesOutFur,
-                PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight,
+                PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight, PcssReachOfScaledAvatars, PcssScaleBuild,
                 BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
