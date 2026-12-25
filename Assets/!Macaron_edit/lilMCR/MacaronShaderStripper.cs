@@ -58,7 +58,7 @@ namespace liltoon_MCR
             public bool Known;
             /// <summary>Some material has no occlusion method keyword, so it draws with the variant that holds all of them.</summary>
             public bool AllMethods;
-            /// <summary>By name of a shared pass shader: the passes that the materials using it draw.</summary>
+            /// <summary>By name of a shared pass shader: the passes that the materials using it draw, null when not readable.</summary>
             public readonly Dictionary<string, HashSet<string>> Passes = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         }
 
@@ -219,8 +219,7 @@ namespace liltoon_MCR
         {
             HashSet<string> drawn;
             if(!needs.Known || string.IsNullOrEmpty(passName) || !needs.Passes.TryGetValue(shaderName, out drawn)) return false;
-            // Every surface shader draws FORWARD: without it the names were not readable.
-            return drawn.Contains("FORWARD") && !drawn.Contains(passName);
+            return drawn != null && !drawn.Contains(passName);
         }
 
         // A pass or stage that does not have the keywords must stay whole, so the variants only go where others have one.
@@ -312,7 +311,10 @@ namespace liltoon_MCR
                 HashSet<string> drawn;
                 if(!needs.Passes.TryGetValue(shared.name, out drawn))
                     needs.Passes[shared.name] = drawn = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                drawn.UnionWith(names);
+                if(drawn == null) continue;
+                // Every shader draws FORWARD or FORWARD_OUTLINE: without them the names were not readable.
+                if(names.Contains("FORWARD") || names.Contains("FORWARD_OUTLINE")) drawn.UnionWith(names);
+                else needs.Passes[shared.name] = null;
             }
         }
 

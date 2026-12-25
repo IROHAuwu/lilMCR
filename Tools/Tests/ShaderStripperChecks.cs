@@ -144,7 +144,7 @@ public static class ShaderStripperChecks
             PrefabUtility.SaveAsPrefabAsset(root, prefab);
         }
         finally { Object.DestroyImmediate(root); }
-        string folder = Output + "/" + name;
+        string folder = Output + "/" + name + "_out"; // Unity names the manifest after the folder, so not like the bundle
         Directory.CreateDirectory(folder);
         try
         {
