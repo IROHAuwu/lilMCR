@@ -492,7 +492,7 @@ namespace liltoon_MCR
             }
             if (empty > 0)
             {
-                // More than 4 bones on some vertex: only SetBoneWeights keeps them. An entry without weight stands for "none".
+                // More than 4 bones on some vertex: only SetBoneWeights keeps them. The empty vertex gets one entry, which Unity counts as the first bone.
                 var filled = new byte[counts.Length];
                 var all = new List<BoneWeight1>(weights.Length + empty);
                 for (int v = 0, at = 0; v < counts.Length; v++)

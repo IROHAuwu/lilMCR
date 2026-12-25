@@ -258,7 +258,7 @@ public static class LookChecks
     // An avatar with a PCSS light: "Worn" is on the renderer, "Clipped" comes with a clip, "Set" with an MA Material Setter.
     static void WithPcssAvatar(Action<GameObject, Material[]> check)
     {
-        var root = new GameObject("LookPcssAvatar");
+        var root = new GameObject("LookPcssAvatar", typeof(VRC.SDK3.Avatars.Components.VRCAvatarDescriptor));   // MA references need an avatar root
         try
         {
             GameObject body = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -331,7 +331,7 @@ public static class LookChecks
             copy.name = "LookPcssAvatarCopy";
             float angle = LilMCRPcssSetup.FindLight(copy).spotAngle;
             Require(Mathf.Approximately(LilMCRPcssSetup.GetCoverage(copy), 1.5f), "coverage of the copy: " + LilMCRPcssSetup.GetCoverage(copy));
-            LilMCRPcssSetup.SetDirection(copy, Vector3.right, false);
+            LilMCRPcssSetup.SetDirection(copy, Vector3.right, true);
             Require(LilMCRPcssSetup.FindLight(copy).spotAngle == angle, "the light of the copy covers less");
             string[] Copies() => AssetDatabase.FindAssets("t:Material", new[] { LilMCRPcssSetup.AvatarFolder(copy) });
             int count = Copies().Length;

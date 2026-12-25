@@ -43,6 +43,10 @@ namespace lilMCR.BodyStudio
         [SerializeField] private BodyStudioDraft workingDraft;
         [SerializeField] private BodyStudioDraft baselineDraft;
         [SerializeField] private bool draftInitialized;
+        // When the working draft was last changed / the avatar was chosen (ticks). Undo takes the first one back together
+        // with the values, so a step that belongs to an earlier avatar shows itself: Undo.ClearUndo does not remove it.
+        [SerializeField] private long draftStamp;
+        [SerializeField] private long avatarStamp;
 
         private BodyStudioSilhouetteView previewView;
         private readonly BodyStudioPresetView presetView = new BodyStudioPresetView();
@@ -349,11 +353,18 @@ namespace lilMCR.BodyStudio
         private void UndoHook(bool on) { Undo.undoRedoPerformed -= HandleUndoRedo; if (on) Undo.undoRedoPerformed += HandleUndoRedo; }
 #endif
 
+        private void StampDraft() { draftStamp = Math.Max(DateTime.UtcNow.Ticks, draftStamp + 1); }
+
         private void HandleUndoRedo()
         {
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
             regionExpanded.Clear();
+            if (draftStamp < avatarStamp)
+            {
+                draftStamp = avatarStamp;
+                LoadDraftFromScene();
+            }
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
             SyncDraftWithComponent();
@@ -400,6 +411,7 @@ namespace lilMCR.BodyStudio
                 {
                     BodyStudioDraft synced = BodyStudioDraft.FromComponent(cachedStudio);
                     Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                    StampDraft();
                     baselineDraft = synced;
                     workingDraft = synced.Clone();
                 }
@@ -415,6 +427,7 @@ namespace lilMCR.BodyStudio
                     if (basePlan.HasChanges || workPlan.HasChanges)
                     {
                         Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                        StampDraft();
                         if (basePlan.HasChanges)
                         {
                             BodyStudioMeshEditSync.ApplyClothSyncPlan(
@@ -584,9 +597,10 @@ namespace lilMCR.BodyStudio
                 else RevertDraftToBaseline();
             }
 
-            // The recorded values belong to the draft of the old avatar.
+            // The steps recorded so far belong to the draft of the old avatar.
             Undo.FlushUndoRecordObjects();
-            Undo.ClearUndo(this);
+            StampDraft();
+            avatarStamp = draftStamp;
             avatar = resolved;
             editViewPosition = false;
             statusBanner = null;
@@ -2715,6 +2729,7 @@ namespace lilMCR.BodyStudio
         private void SetViewOffset(Vector3 offset, string undoLabel = "Adjust ViewPosition Offset")
         {
             Undo.RecordObject(this, undoLabel);
+            StampDraft();
             if (workingDraft.protection == null) workingDraft.protection = BodyProtectionSettings.Default();
             workingDraft.protection.viewPositionOffset = offset;
             workingDraft.protection.Clamp();
@@ -3578,6 +3593,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioMenuIntegrator.CleanupInGameToggleSetup(avatar);
 
             Undo.RecordObject(this, "Apply lilMCR Body Studio");
+            StampDraft();
             cachedStudio = targetStudio;
             baselineDraft = BodyStudioDraft.FromComponent(targetStudio);
             workingDraft = baselineDraft.Clone();
@@ -3620,6 +3636,7 @@ namespace lilMCR.BodyStudio
             bool prevClothEn = workingDraft.cloth != null && workingDraft.cloth.enabled;
 
             Undo.RecordObject(this, undoLabel);
+            StampDraft();
             edit(workingDraft);
             workingDraft.Clamp();
             workingDraft.protection.Clamp();

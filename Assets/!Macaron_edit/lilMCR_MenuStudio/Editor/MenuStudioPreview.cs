@@ -804,12 +804,15 @@ namespace lilMCR.MenuStudio
                     var ac = l.animatorController as AnimatorController;
                     if (ac != null) list.Add(new LayerSource { controller = ac, pathRoot = avatar.transform });
                 }
-                // MA puts these into one Direct tree in front of the other FX layers.
-                foreach (var m in MacaronCore.MergeMotions(avatar.gameObject))
-                {
-                    var motion = MacaronCore.ReadMergeMotion(m);
-                    if (motion != null) list.Add(new LayerSource { motion = motion, pathRoot = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform) });
-                }
+            }
+            // MA puts these into one Direct tree in front of the other FX layers.
+            foreach (var m in MacaronCore.MergeMotions(avatar.gameObject))
+            {
+                var motion = MacaronCore.ReadMergeMotion(m);
+                if (motion != null) list.Add(new LayerSource { motion = motion, pathRoot = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform) });
+            }
+            if (avatar.baseAnimationLayers != null)
+            {
                 foreach (var l in avatar.baseAnimationLayers)
                 {
                     if (l.isDefault || l.type != VRCAvatarDescriptor.AnimLayerType.FX) continue;

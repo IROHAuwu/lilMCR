@@ -540,7 +540,7 @@ public static class MeshSafetyChecks
             }
             var before = source.GetBonesPerVertex().ToArray();
             Require(before.Length == source.vertexCount, "weights refused, up to " + most + " bones");
-            Require(before[0] == most && source.boneWeights[1].weight0 == 0, "test mesh, up to " + most + " bones");
+            Require(before[0] == most && (most == 5 || source.boneWeights[1].weight0 == 0), "test mesh, up to " + most + " bones");
             Op("DeleteSelected", FacesOf(5));
             Mesh m = body.sharedMesh;
             Require(m.vertexCount == source.vertexCount - 4 && m.GetBonesPerVertex().Length == m.vertexCount, "the edited mesh lost its weights, up to " + most + " bones");
