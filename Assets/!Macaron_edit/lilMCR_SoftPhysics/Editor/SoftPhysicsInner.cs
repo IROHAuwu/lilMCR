@@ -42,14 +42,15 @@ namespace lilMCR.SoftPhysics
 
         /// <summary>
         /// What the materials read. Upper half: distance, share, open. Lower half: how distance and share change upwards and forward,
-        /// so the normals of the contact stay smooth. Made once; it belongs to whoever builds the materials.
+        /// so the normals of the contact stay smooth. Made once; it belongs to whoever builds the materials. As much again is left
+        /// empty: a build lists the clothes that are switched in game there, and only then lets go of the readable copy.
         /// </summary>
         public Texture2D Picture
         {
             get
             {
                 if (picture != null) return picture;
-                var pixels = new Color[4 * Cells * Cells];
+                var pixels = new Color[8 * Cells * Cells];
                 float step = 2f * half / Cells;
                 for (int s = 0; s < 2; s++)
                     for (int i = 0; i < Cells; i++)
@@ -64,7 +65,7 @@ namespace lilMCR.SoftPhysics
                             pixels[j * 2 * Cells + s * Cells + i] = new Color(distance[at], share[at], open[at], 0f);
                             pixels[(j + Cells) * 2 * Cells + s * Cells + i] = new Color(d.x, d.y, w.x, w.y);
                         }
-                picture = new Texture2D(2 * Cells, 2 * Cells, TextureFormat.RGBAHalf, false, true)
+                picture = new Texture2D(2 * Cells, 4 * Cells, TextureFormat.RGBAHalf, false, true)
                 {
                     name = "MCR_SoftBreasts",
                     wrapMode = TextureWrapMode.Clamp,
@@ -72,7 +73,7 @@ namespace lilMCR.SoftPhysics
                     anisoLevel = 0,
                 };
                 picture.SetPixels(pixels);
-                picture.Apply(false, true);
+                picture.Apply(false, false);
                 return picture;
             }
         }
