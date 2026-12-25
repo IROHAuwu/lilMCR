@@ -48,6 +48,7 @@ namespace liltoon_MCR.Indent
         readonly List<Switch> switches = new List<Switch>();
         readonly int[][] of;                    // per renderer: what has to be on for it to be seen. Null: never seen
         readonly bool[] worn;
+        readonly bool[] named;                  // an animation can reach it
         readonly List<int[]> needs = new List<int[]>();
         readonly Dictionary<string, int> needIds = new Dictionary<string, int>();
         readonly Dictionary<string, Key> keys = new Dictionary<string, Key>();
@@ -61,6 +62,7 @@ namespace liltoon_MCR.Indent
             this.avatar = avatar;
             of = new int[renderers.Count][];
             worn = new bool[renderers.Count];
+            named = renderers.Select(r => PathOf(r, avatar.transform) != null).ToArray();
             var found = new Dictionary<UnityEngine.Object, Switch>();
             Transform top = avatar.transform;
             foreach (Renderer r in renderers)
@@ -86,8 +88,8 @@ namespace liltoon_MCR.Indent
                     if (curve == null || curve.length == 0) continue;
                     s.curves.Add((scoped.Clip, root, b));
                     foreach (Keyframe k in curve.keys) s.changes |= Mathf.Abs(k.value) > Least != s.on;
-                    // An animator further down cannot reach everything. Then this one stays as it is now.
-                    if (!reachable.TryGetValue(root, out bool all)) reachable[root] = all = renderers.All(r => PathOf(r, root) != null);
+                    // An animator further down cannot reach everything the others can. Then this one stays as it is now.
+                    if (!reachable.TryGetValue(root, out bool all)) reachable[root] = all = root == top || !renderers.Where((r, i) => named[i] && PathOf(r, root) == null).Any();
                     if (!all) s.id = -2;
                 }
             }
@@ -121,9 +123,11 @@ namespace liltoon_MCR.Indent
             return (path.Length == 0 ? root : root.Find(path)) == r.transform && r.GetComponent(r.GetType()) == r ? path : null;
         }
 
-        /// <summary>For something on one renderer: per renderer that could cover it, when that one is seen while this one is.</summary>
+        /// <summary>For something on one renderer: per renderer that could cover it, when that one is seen while this one is. Null when no animation
+        /// can reach this one: what is on it stays as it is now.</summary>
         public int[] Between(int renderer)
         {
+            if (!named[renderer]) return null;
             var result = new int[of.Length];
             for (int i = 0; i < of.Length; i++)
             {
@@ -191,7 +195,7 @@ namespace liltoon_MCR.Indent
         /// <summary>0: stays as it is now.</summary>
         public static byte GroupOf(object key) { return ((Key)key).group; }
 
-        /// <summary>The animations, once all of them are final.</summary>
+        /// <summary>The animations. Nothing may replace a clip between the constructor and this.</summary>
         public void Write(Func<UnityEngine.Object, bool> isTemporary, Action<UnityEngine.Object> save)
         {
             var asks = new Dictionary<Switch, HashSet<Renderer>>();

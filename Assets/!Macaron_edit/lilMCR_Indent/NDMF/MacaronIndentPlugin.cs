@@ -587,6 +587,9 @@ namespace liltoon_MCR.Indent
                 animatedTessMats,
                 cloneCache);
 
+            // Before the material keys: those replace the clips that these are known by.
+            switches?.Write(o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
+
             SyncMaterialSwapKeys(
                 ctx,
                 buildTarget,
@@ -603,7 +606,6 @@ namespace liltoon_MCR.Indent
                 animatedTessMats,
                 cloneCache);
 
-            switches?.Write(o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
             MacaronIndentSwitches.Seal(switches, allTargetRenderers);
         }
 

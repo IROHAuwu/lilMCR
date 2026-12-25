@@ -2351,12 +2351,12 @@ public static class SoftPhysicsChecks
     }
 
     // Only the left part of a patch, so its edge lies on the breast.
-    static void Half(SkinnedMeshRenderer r)
+    static void Half(SkinnedMeshRenderer r, float beyond = 0f)
     {
         Mesh mesh = r.sharedMesh;
         Vector3[] v = mesh.vertices;
         int[] t = mesh.triangles;
-        mesh.triangles = Enumerable.Range(0, t.Length / 3).Where(i => v[t[3 * i]].x < -0.045f).SelectMany(i => new[] { t[3 * i], t[3 * i + 1], t[3 * i + 2] }).ToArray();
+        mesh.triangles = Enumerable.Range(0, t.Length / 3).Where(i => beyond > 0f ? v[t[3 * i]].x > beyond : v[t[3 * i]].x < -0.045f).SelectMany(i => new[] { t[3 * i], t[3 * i + 1], t[3 * i + 2] }).ToArray();
     }
 
     // What the shader is told about the skin between the breasts. Hair or a pendant in front of them is not part of it.
@@ -2845,6 +2845,13 @@ public static class SoftPhysicsChecks
             dress.transform.SetParent(outfit.transform, false);
             f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
             f.cloth.sharedMaterial = dress.sharedMaterial = coat.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+            // Two of the same name: no animation reaches the second one, and that must not keep the others from working.
+            for (int i = 0; i < 2; i++)
+            {
+                SkinnedMeshRenderer charm = f.Patch("Charm", 12, 0.05f, 0.7f);
+                Half(charm, 0.09f);
+                charm.sharedMaterial = f.cloth.sharedMaterial;
+            }
             f.cloth.gameObject.SetActive(worn[0]);
             outfit.SetActive(worn[1]);
             dress.enabled = worn[2];
@@ -2863,16 +2870,20 @@ public static class SoftPhysicsChecks
                 {
                     GameObject built = g.Build();
                     if (n < 0) plain = Parameters(built);
-                    asBuilt[n] = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToDictionary(r => r.name, r => { var uv = new List<Vector2>(); r.sharedMesh.GetUVs(6, uv); return uv.ToArray(); });
+                    asBuilt[n] = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name != "Charm").ToDictionary(r => r.name, r => { var uv = new List<Vector2>(); r.sharedMesh.GetUVs(6, uv); return uv.ToArray(); });
                 }
             using (Fixture f = Dressed(start))
             {
-                // One clip per combination, like an outfit menu.
+                // One clip per combination, like an outfit menu. Many also change the skin with the outfit, and then the build replaces the clip.
+                Material other = f.Own(new Material(look) { name = "Other Skin" });
                 f.Play(Enumerable.Range(0, 16).Select(n =>
                 {
                     var clip = new AnimationClip { name = "Wear" + n };
                     for (int i = 0; i < 4; i++)
                         AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(kinds[i].Item1, kinds[i].Item2, kinds[i].Item3), AnimationCurve.Constant(0f, 1f, (n >> i & 1) != 0 ? 1f : 0f));
+                    if (n % 3 == 0)
+                        AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("Body", typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"),
+                            new[] { new ObjectReferenceKeyframe { value = other } });
                     return clip;
                 }).ToArray());
                 AnimationClip[] own = ((AnimatorController)f.root.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers[0].animatorController).animationClips;
