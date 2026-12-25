@@ -160,12 +160,11 @@ namespace liltoon_MCR.Indent
             foreach (Key k in keys.Values)
                 foreach (int id in k.needs.SelectMany(n => needs[n]).Distinct()) switches[id].count += k.count;
             var free = new[] { 0, Half };
-            foreach (Switch s in switches.Where(s => s.count > 0).OrderByDescending(s => s.count).ThenBy(s => s.id))
-            {
-                int half = s.on ? 0 : 1;
-                if (free[half] >= (half + 1) * Half) half = 1 - half;
-                if (free[half] < (half + 1) * Half) s.slot = free[half]++;
-            }
+            Switch[] wanted = switches.Where(s => s.count > 0).OrderByDescending(s => s.count).ThenBy(s => s.id).ToArray();
+            void Place(Switch s, int half) { if (s.slot < 0 && free[half] < (half + 1) * Half) s.slot = free[half]++; }
+            // What is on now and finds no place would cover for good, so nothing else may take its half before all of them had their turn.
+            foreach (Switch s in wanted) Place(s, s.on ? 0 : 1);
+            foreach (Switch s in wanted) Place(s, s.on ? 1 : 0);
             foreach (Key k in keys.Values)
             {
                 k.terms = new List<int[]>();

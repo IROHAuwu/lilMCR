@@ -2822,6 +2822,8 @@ public static class SoftPhysicsChecks
         Check("test shader: " + string.Join(" / ", ShaderUtil.GetShaderMessages(shader).Select(m => m.message)), !ShaderUtil.ShaderHasError(shader));
         // What is worn when the avatar is built: shirt, outfit, its dress, coat.
         bool[] start = { true, true, true, false };
+        // -1: before any animation has run.
+        bool[] Worn(int n) => n < 0 ? start : Enumerable.Range(0, 4).Select(i => (n >> i & 1) != 0).ToArray();
         Fixture Dressed(bool[] worn)
         {
             var f = new Fixture(true);
@@ -2841,6 +2843,17 @@ public static class SoftPhysicsChecks
         try
         {
             var kinds = new[] { ("Shirt", typeof(GameObject), "m_IsActive"), ("Outfit", typeof(GameObject), "m_IsActive"), ("Outfit/Dress", typeof(SkinnedMeshRenderer), "m_Enabled"), ("Coat", typeof(GameObject), "m_IsActive") };
+            string[] Parameters(GameObject g) => (g.GetComponent<VRCAvatarDescriptor>().expressionParameters?.parameters ?? new VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.Parameter[0]).Select(p => p.name).OrderBy(x => x).ToArray();
+            // Built in those clothes. First, because every build removes what the one before it made.
+            string[] plain = null;
+            var asBuilt = new Dictionary<int, Dictionary<string, Vector2[]>>();
+            foreach (int n in new[] { -1, 15, 0, 1, 2, 4, 6, 7, 8, 9, 14 })
+                using (Fixture g = Dressed(Worn(n)))
+                {
+                    GameObject built = g.Build();
+                    if (n < 0) plain = Parameters(built);
+                    asBuilt[n] = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).ToDictionary(r => r.name, r => { var uv = new List<Vector2>(); r.sharedMesh.GetUVs(6, uv); return uv.ToArray(); });
+                }
             using (Fixture f = Dressed(start))
             {
                 // One clip per combination, like an outfit menu.
@@ -2857,11 +2870,12 @@ public static class SoftPhysicsChecks
                 Check("the user's clips stay", own.Sum(c => AnimationUtility.GetCurveBindings(c).Length) == before);
                 var d = built.GetComponent<VRCAvatarDescriptor>();
                 AnimationClip[] clips = ((AnimatorController)d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController).animationClips;
-                Check("no parameter for it", d.expressionParameters == null || d.expressionParameters.parameters.All(p => p.name.StartsWith("MCR_Soft/")));
+                string[] with = Parameters(built);
+                Check($"no parameter for it: {string.Join(" ", with)} / {string.Join(" ", plain)}", with.SequenceEqual(plain));
                 var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 foreach (SkinnedMeshRenderer r in skins)
                     foreach (Material m in r.sharedMaterials)
-                        Check("the picture is final", !m.GetTexture("_MCR_IndentBreastShape").isReadable);
+                        Check($"the picture of {r.name} is final", m.GetTexture("_MCR_IndentBreastShape") is Texture2D t && !t.isReadable);
                 float[] Covered(SkinnedMeshRenderer r, Vector4[] worn)
                 {
                     Pressed(shader, r, out _, out Vector3[] left, worn: worn);
@@ -2881,27 +2895,21 @@ public static class SoftPhysicsChecks
                     return worn;
                 }
                 int skin = 0, naked = 0;
-                // -1: before any animation has run.
-                foreach (int n in new[] { -1, 15, 0, 1, 2, 4, 6, 7, 8, 9, 14 })
+                foreach (int n in asBuilt.Keys)
                 {
-                    bool[] worn = n < 0 ? start : Enumerable.Range(0, 4).Select(i => (n >> i & 1) != 0).ToArray();
-                    using (Fixture g = Dressed(worn))
+                    bool[] worn = Worn(n);
+                    foreach (SkinnedMeshRenderer r in skins)
                     {
-                        var same = g.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                        foreach (SkinnedMeshRenderer r in skins)
-                        {
-                            bool seen = r.name == "Body" || r.name == "Shirt" && worn[0] || r.name == "Dress" && worn[1] && worn[2] || r.name == "Coat" && worn[3];
-                            if (!seen) continue;
-                            float[] is0 = Covered(r, Set(r, n < 0 ? null : clips.First(c => c.name == "Wear" + n)));
-                            var uv = new List<Vector2>();
-                            same.First(x => x.name == r.name).sharedMesh.GetUVs(6, uv);
-                            Check("no groups without a switch", uv.All(p => p.y < 448f));
-                            int wrong = uv.Where((p, i) => (p.y > 1.001f && p.y < 192f ? 1f : 0f) != is0[i]).Count(), covered = is0.Count(x => x > 0f);
-                            Check($"wear {n}, {r.name}: {covered} covered, {wrong} not as built that way", wrong == 0);
-                            if (r.name != "Body") continue;
-                            if (n == 15) skin = covered;
-                            if (n == 0) naked = covered;
-                        }
+                        bool seen = r.name == "Body" || r.name == "Shirt" && worn[0] || r.name == "Dress" && worn[1] && worn[2] || r.name == "Coat" && worn[3];
+                        if (!seen) continue;
+                        float[] is0 = Covered(r, Set(r, n < 0 ? null : clips.First(c => c.name == "Wear" + n)));
+                        Vector2[] uv = asBuilt[n][r.name];
+                        Check("no groups without a switch", uv.All(p => p.y < 448f));
+                        int wrong = uv.Where((p, i) => (p.y > 1.001f && p.y < 192f ? 1f : 0f) != is0[i]).Count(), covered = is0.Count(x => x > 0f);
+                        Check($"wear {n}, {r.name}: {covered} covered, {wrong} not as built that way", wrong == 0);
+                        if (r.name != "Body") continue;
+                        if (n == 15) skin = covered;
+                        if (n == 0) naked = covered;
                     }
                 }
                 Check($"dressed {skin}, undressed {naked}", skin > 300 && naked == 0);
