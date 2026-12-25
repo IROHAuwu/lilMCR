@@ -204,26 +204,23 @@ namespace lilMCR.EdgeFade
             r.created.Add(view);
             var output = new EdgeFadeOutput { renderer = t.renderer, slot = t.slot, source = mat, material = copy, maskView = view, info = info };
 
-            bool sourceOpaque = !mat.shader.name.Contains("Transparent") && !mat.shader.name.Contains("Cutout") && !mat.shader.name.Contains("Overlay");
+            bool sourceOpaque = IsOpaque(mat);
             bool hasMask = copy.HasProperty("_AlphaMask") && copy.HasProperty("_AlphaMaskMode");
             int mode = hasMask ? Mathf.RoundToInt(copy.GetFloat("_AlphaMaskMode")) : 0;
             if (hasMask && mode <= 2)
             {
                 var old = copy.GetTexture("_AlphaMask");
                 var final = mask;
-                if (mode != 0 && old != null)
+                // lilToon ignores the mask in opaque materials: a leftover one was never visible.
+                if (mode != 0 && old != null && !sourceOpaque)
                 {
                     // Existing mask in use: its effective value times ours, in one texture.
                     final = (float[])mask.Clone();
                     float scale = copy.HasProperty("_AlphaMaskScale") ? copy.GetFloat("_AlphaMaskScale") : 1f;
                     float value = copy.HasProperty("_AlphaMaskValue") ? copy.GetFloat("_AlphaMaskValue") : 0f;
                     var op = ReadTexture(old, out int ow, out int oh);
-                    for (int y = 0; y < R; y++)
-                        for (int x = 0; x < R; x++)
-                        {
-                            int ox = Mathf.Min(ow - 1, x * ow / R), oy = Mathf.Min(oh - 1, y * oh / R);
-                            final[y * R + x] *= Mathf.Clamp01(op[oy * ow + ox].r / 255f * scale + value);
-                        }
+                    bool srgb = !(old is Texture2D t2) || GraphicsFormatUtility.IsSRGBFormat(t2.graphicsFormat);
+                    MultiplyMask(final, R, op, ow, oh, copy.GetTextureScale("_AlphaMask"), copy.GetTextureOffset("_AlphaMask"), main, srgb, scale, value);
                 }
                 // Replace: alpha = mask (the main texture's alpha was never shown on an opaque material, it may be
                 // anything). Multiply: alpha = main alpha x mask.
@@ -274,6 +271,44 @@ namespace lilMCR.EdgeFade
         //------------------------------------------------------------------------------------------
         // Raster and distances
 
+        static bool IsOpaque(Material m)
+        {
+            string name = m.shader.name;
+            if (name.Contains("Transparent") || name.Contains("Cutout") || name.Contains("Overlay")) return false;
+            if (!m.HasProperty("_lilToonVersion")) return true;
+            if (name.Contains("Fur") || name.Contains("Gem") || name.Contains("Refraction")) return false;
+            // Multi has one shader for all modes.
+            return !(name.Contains("Multi") && m.HasProperty("_TransparentMode") && m.GetFloat("_TransparentMode") > 0.5f);
+        }
+
+        // Multiplies in the value lilToon reads from an alpha mask: with its own tiling and the main texture's wrap mode.
+        static void MultiplyMask(float[] into, int R, Color32[] px, int w, int h, Vector2 st, Vector2 offset, Texture sampler, bool srgb, float scale, float value)
+        {
+            var columns = MaskPixels(R, w, st.x, offset.x, sampler != null ? sampler.wrapModeU : TextureWrapMode.Repeat);
+            var rows = MaskPixels(R, h, st.y, offset.y, sampler != null ? sampler.wrapModeV : TextureWrapMode.Repeat);
+            for (int y = 0; y < R; y++)
+                for (int x = 0; x < R; x++)
+                {
+                    byte r = px[rows[y] * w + columns[x]].r;
+                    into[y * R + x] *= Mathf.Clamp01((srgb ? ToLinear(r) : r / 255f) * scale + value);
+                }
+        }
+
+        static int[] MaskPixels(int R, int size, float scale, float offset, TextureWrapMode wrap)
+        {
+            var pixels = new int[R];
+            for (int i = 0; i < R; i++)
+            {
+                if (scale == 1f && offset == 0f) { pixels[i] = Mathf.Min(size - 1, i * size / R); continue; }
+                float u = (i + 0.5f) / R * scale + offset;
+                if (wrap == TextureWrapMode.Mirror) u = Mathf.PingPong(u, 1f);
+                else if (wrap == TextureWrapMode.MirrorOnce) u = Mathf.Abs(u);
+                else if (wrap == TextureWrapMode.Repeat) u -= Mathf.Floor(u);
+                pixels[i] = Mathf.Clamp(Mathf.FloorToInt(u * size), 0, size - 1);
+            }
+            return pixels;
+        }
+
         static void Raster(Vector2[] uv, int[] tris, List<int> selected, Vector4 st, int R, bool[] covered)
         {
             foreach (int ti in selected)
@@ -315,28 +350,44 @@ namespace lilMCR.EdgeFade
         static bool[] OpenEdgeLines(Mesh mesh, Vector2[] uv, int[] tris, List<int> selected, Vector4 st, int R, bool selectionBorder)
         {
             var weld = Weld(mesh.vertices);
+            // A card with a reversed copy of its faces is still one sheet: the copy does not close its border.
+            var seen = new HashSet<(int, int, int)>();
+            bool Repeated(int a, int b, int c)
+            {
+                if (a > b) (a, b) = (b, a);
+                if (b > c) (b, c) = (c, b);
+                if (a > b) (a, b) = (b, a);
+                return !seen.Add((a, b, c));
+            }
             var use = new Dictionary<long, int>();
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
                 var tt = mesh.GetTriangles(s);
                 for (int i = 0; i + 2 < tt.Length; i += 3)
+                {
+                    if (Repeated(weld[tt[i]], weld[tt[i + 1]], weld[tt[i + 2]])) continue;
                     for (int k = 0; k < 3; k++)
                     {
                         int a = weld[tt[i + k]], b = weld[tt[i + (k + 1) % 3]];
                         if (a == b) continue;
                         long key = Key(a, b); use.TryGetValue(key, out int u); use[key] = u + 1;
                     }
+                }
             }
             var selUse = new Dictionary<long, int>();
+            seen.Clear();
             if (selectionBorder)
                 foreach (int ti in selected)
+                {
+                    if (Repeated(weld[tris[ti * 3]], weld[tris[ti * 3 + 1]], weld[tris[ti * 3 + 2]])) continue;
                     for (int k = 0; k < 3; k++)
                     {
                         int a = weld[tris[ti * 3 + k]], b = weld[tris[ti * 3 + (k + 1) % 3]];
                         if (a == b) continue;
                         long key = Key(a, b); selUse.TryGetValue(key, out int u); selUse[key] = u + 1;
                     }
+                }
             var lines = new bool[R * R];
             var corner = new Vector2[3];
             foreach (int ti in selected)

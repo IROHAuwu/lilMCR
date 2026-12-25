@@ -455,11 +455,11 @@ namespace liltoon_MCR.MeshEditor
         {
             private readonly int px, py, pz, ux, uy;
 
-            public PosUvKey(Vector3 p, Vector2 u, bool includeUv)
+            public PosUvKey(Vector3 p, float grid, Vector2 u, bool includeUv)
             {
-                px = Mathf.RoundToInt(p.x * 10000f);
-                py = Mathf.RoundToInt(p.y * 10000f);
-                pz = Mathf.RoundToInt(p.z * 10000f);
+                px = Mathf.RoundToInt(p.x * grid);
+                py = Mathf.RoundToInt(p.y * grid);
+                pz = Mathf.RoundToInt(p.z * grid);
                 if (includeUv)
                 {
                     ux = Mathf.RoundToInt(u.x * 10000f);
@@ -498,13 +498,14 @@ namespace liltoon_MCR.MeshEditor
         {
             int n = tris.Length / 3;
             var parents = new int[n];
+            float grid = MacaronMeshEditEvents.GridPerUnit(10000f, verts);
             var points = new Dictionary<PosUvKey, int>(Math.Min(verts.Length, n * 3));
             var pointIds = new int[verts.Length];
             for (int i = 0; i < pointIds.Length; i++) pointIds[i] = -1;
             int PointId(int vertex)
             {
                 if (pointIds[vertex] >= 0) return pointIds[vertex];
-                var key = new PosUvKey(verts[vertex], coords[vertex], matchUv);
+                var key = new PosUvKey(verts[vertex], grid, coords[vertex], matchUv);
                 if (!points.TryGetValue(key, out int id)) { id = points.Count; points.Add(key, id); }
                 return pointIds[vertex] = id;
             }

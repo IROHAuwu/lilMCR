@@ -1,5 +1,6 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
 // Unity -batchmode -projectPath <copy> -executeMethod EdgeFadeChecks.Run -logFile <log>   (with a graphics device)
+// In an open editor call EdgeFadeChecks.RunAll(): it runs the checks that touch neither the scene nor the project.
 // Edge Fade UV coverage, Material Variants and reuse of its files, and the Mask Generator after a script reload.
 using System;
 using System.Collections.Generic;
@@ -56,6 +57,76 @@ public static class EdgeFadeChecks
             Require(covered[R / 2 * R + 2] && covered[R / 2 * R + R - 3], "part of the piece is missing, tile " + shift);
             Require(!covered[R / 2 * R + R / 2], "the piece covers the middle of the texture, tile " + shift);
         }
+    }
+
+    // A sheet with a reversed copy of its faces keeps its open border.
+    static void CheckDoubledCard()
+    {
+        Vector3[] corners = { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up };
+        var uv = Quad(.25f, .25f, .75f, .75f);
+        int[] tris = { 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6 };
+        var mesh = new Mesh { vertices = corners.Concat(corners).ToArray(), uv = uv.Concat(uv).ToArray(), triangles = tris };
+        try
+        {
+            foreach (bool border in new[] { false, true })
+            {
+                var lines = (bool[])Baker.GetMethod("OpenEdgeLines", All).Invoke(null, new object[] { mesh, mesh.uv, tris, new List<int> { 0, 1, 2, 3 }, new Vector4(1, 1, 0, 0), R, border });
+                Require(lines[R / 4 * R + R / 2] && lines[R * 3 / 4 * R + R / 2] && lines[R / 2 * R + R / 4] && lines[R / 2 * R + R * 3 / 4], "the border of the card is closed");
+                Require(!lines[R / 2 * R + R / 2], "the diagonal of the card counts as open");
+            }
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
+    // An existing alpha mask counts as lilToon reads it: own tiling, linear values, nothing in opaque materials.
+    static void CheckOldMask()
+    {
+        var ramp = Enumerable.Range(0, 4).Select(i => new Color32((byte)(i * 60), 0, 0, 255)).ToArray();     // 4 x 1
+        float[] Mask(Vector2 st, Vector2 offset, bool srgb)
+        {
+            var m = Enumerable.Repeat(1f, 16).ToArray();
+            Baker.GetMethod("MultiplyMask", All).Invoke(null, new object[] { m, 4, ramp, 4, 1, st, offset, null, srgb, 1f, 0f });
+            return m;
+        }
+        void Same(float[] m, string what, params float[] want) { for (int i = 0; i < 16; i++) Require(Mathf.Abs(m[i] - want[i % 4]) < 1e-4f, what + " " + i + ": " + m[i] + ", not " + want[i % 4]); }
+        const float a = 60 / 255f, b = 120 / 255f, c = 180 / 255f;
+        Same(Mask(Vector2.one, Vector2.zero, false), "plain", 0, a, b, c);
+        Same(Mask(Vector2.one, new Vector2(.25f, 0), false), "offset", a, b, c, 0);
+        Same(Mask(new Vector2(2, 1), Vector2.zero, false), "tiling", a, c, a, c);
+        Same(Mask(Vector2.one, Vector2.zero, true), "sRGB", 0, Mathf.GammaToLinearSpace(a), Mathf.GammaToLinearSpace(b), Mathf.GammaToLinearSpace(c));
+
+        bool Opaque(string shader, float mode)
+        {
+            var m = new Material(Shader.Find(shader));
+            try { m.SetFloat("_TransparentMode", mode); return (bool)Baker.GetMethod("IsOpaque", All).Invoke(null, new object[] { m }); }
+            finally { Object.DestroyImmediate(m); }
+        }
+        Require(Opaque("lilToon", 0) && Opaque("_lil/lilToonMulti", 0), "opaque materials are not recognised");
+        Require(!Opaque("Hidden/lilToonTransparent", 0) && !Opaque("Hidden/lilToonCutout", 0) && !Opaque("Hidden/lilToonFur", 0) && !Opaque("_lil/lilToonMulti", 2), "a material that shows its alpha counts as opaque");
+    }
+
+    // Only a material that shows both sides gets its back faces culled.
+    static void CheckCull()
+    {
+        var settings = Activator.CreateInstance(Find("lilMCR.EdgeFade.EdgeFadeSettings"));
+        foreach (int cull in new[] { 0, 1, 2 })
+        {
+            var m = new Material(Shader.Find("Hidden/lilToonTransparent"));
+            try
+            {
+                m.SetFloat("_Cull", cull);
+                Find("lilMCR.EdgeFade.EdgeFadeMaterials").GetMethod("ApplyRenderMode", All).Invoke(null, new object[] { m, settings, new List<string>(), false });
+                Require(m.GetFloat("_Cull") == (cull == 0 ? 2 : cull), "cull " + cull + " became " + m.GetFloat("_Cull"));
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+    }
+
+    static void CheckHover()
+    {
+        var window = (EditorWindow)ScriptableObject.CreateInstance(Find("lilMCR.EdgeFade.EdgeFadeWindow"));
+        try { Require(window.wantsMouseMove, "the UV view hears nothing of the mouse"); }
+        finally { Object.DestroyImmediate(window); }
     }
 
     static Material NewAsset(Material m, string file) { AssetDatabase.CreateAsset(m, Folder + "/" + file); return m; }
@@ -181,6 +252,20 @@ public static class EdgeFadeChecks
         finally { Object.DestroyImmediate(window); }
     }
 
+    static readonly Action[] OpenProjectChecks = { CheckDoubledCard, CheckOldMask, CheckCull, CheckHover };
+
+    public static string RunAll()
+    {
+        var report = new System.Text.StringBuilder();
+        int failed = 0;
+        foreach (var check in OpenProjectChecks)
+        {
+            try { check(); report.AppendLine("EDGEFADE PASS " + check.Method.Name); }
+            catch (Exception e) { failed++; report.AppendLine("EDGEFADE FAIL " + check.Method.Name + " | " + e.GetBaseException()); }
+        }
+        return report + "EDGEFADE RESULT failed=" + failed;
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
@@ -195,6 +280,7 @@ public static class EdgeFadeChecks
         Test("card that fills the texture", CheckFullTile);
         Test("piece across the tile border", CheckAcrossBorder);
         Test("pick across the tile border", CheckPickAcrossBorder);
+        foreach (var check in OpenProjectChecks) Test(check.Method.Name, check);
         Test("material variant", CheckVariant);
         Test("apply again with preview copies", CheckReuse);
         Test("main texture that is not changed", CheckUnchangedMain);
