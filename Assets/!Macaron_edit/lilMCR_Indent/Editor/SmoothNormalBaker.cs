@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Unity.Collections;
 using UnityEngine;
 
@@ -161,8 +163,8 @@ namespace liltoon_MCR.Indent
             float scale = WeldScale(vertices);
             int[] bucketOfVertex = new int[vertCount];
             var buckets = new Dictionary<PosKey, int>(vertCount);
-            var sums = new List<Vector3>(vertCount);
-            var totals = new List<float>(vertCount);
+            var sums = new Vector3[vertCount];
+            var totals = new float[vertCount];
 
             for (int i = 0; i < vertCount; i++)
             {
@@ -170,10 +172,8 @@ namespace liltoon_MCR.Indent
                 PosKey key = new PosKey(vertices[i], scale);
                 if (!buckets.TryGetValue(key, out int id))
                 {
-                    id = sums.Count;
+                    id = buckets.Count;
                     buckets.Add(key, id);
-                    sums.Add(Vector3.zero);
-                    totals.Add(0f);
                 }
                 bucketOfVertex[i] = id;
             }
@@ -187,41 +187,56 @@ namespace liltoon_MCR.Indent
                 int[] tris = mesh.GetTriangles(sm);
                 if (tris == null || tris.Length < 3) continue;
 
-                for (int t = 0; t + 2 < tris.Length; t += 3)
+                // The angles take nearly all of the time and need nothing from other triangles. The sums stay in the order of the
+                // triangles, or the last digit would depend on the threads.
+                int count = tris.Length / 3;
+                var faces = new Vector3[count];         // zero: does not count
+                var angles = new Vector3[count];
+                Parallel.ForEach(Partitioner.Create(0, count), range =>
                 {
-                    int i0 = tris[t];
-                    int i1 = tris[t + 1];
-                    int i2 = tris[t + 2];
-                    if ((uint)i0 >= (uint)vertCount || (uint)i1 >= (uint)vertCount || (uint)i2 >= (uint)vertCount)
-                        continue;
-                    int b0 = bucketOfVertex[i0], b1 = bucketOfVertex[i1], b2 = bucketOfVertex[i2];
-                    if (b0 < 0 && b1 < 0 && b2 < 0) continue;
+                    for (int t = range.Item1; t < range.Item2; t++)
+                    {
+                        int i0 = tris[3 * t];
+                        int i1 = tris[3 * t + 1];
+                        int i2 = tris[3 * t + 2];
+                        if ((uint)i0 >= (uint)vertCount || (uint)i1 >= (uint)vertCount || (uint)i2 >= (uint)vertCount)
+                            continue;
+                        if (bucketOfVertex[i0] < 0 && bucketOfVertex[i1] < 0 && bucketOfVertex[i2] < 0) continue;
 
-                    Vector3 p0 = vertices[i0];
-                    Vector3 p1 = vertices[i1];
-                    Vector3 p2 = vertices[i2];
+                        Vector3 p0 = vertices[i0];
+                        Vector3 p1 = vertices[i1];
+                        Vector3 p2 = vertices[i2];
 
-                    Vector3 e01 = p1 - p0;
-                    Vector3 e02 = p2 - p0;
-                    Vector3 e12 = p2 - p1;
+                        Vector3 e01 = p1 - p0;
+                        Vector3 e02 = p2 - p0;
+                        Vector3 e12 = p2 - p1;
 
-                    // Cross length equals 2 * triangle area, giving area * angle weighting.
-                    Vector3 weightedFace = Vector3.Cross(e01, e02);
+                        // Cross length equals 2 * triangle area, giving area * angle weighting.
+                        Vector3 weightedFace = Vector3.Cross(e01, e02);
+                        if (!(weightedFace.magnitude > 0f)) continue;
+
+                        float l01Sq = e01.sqrMagnitude;
+                        float l02Sq = e02.sqrMagnitude;
+                        float l12Sq = e12.sqrMagnitude;
+                        if (l01Sq <= 1e-20f || l02Sq <= 1e-20f || l12Sq <= 1e-20f) continue;
+
+                        Vector3 u01 = e01 * (1f / Mathf.Sqrt(l01Sq));
+                        Vector3 u02 = e02 * (1f / Mathf.Sqrt(l02Sq));
+                        Vector3 u12 = e12 * (1f / Mathf.Sqrt(l12Sq));
+
+                        faces[t] = weightedFace;
+                        angles[t] = new Vector3(
+                            Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(u01, u02), -1f, 1f))),
+                            Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u01, u12), -1f, 1f))),
+                            Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u02, -u12), -1f, 1f))));
+                    }
+                });
+
+                for (int t = 0; t < count; t++)
+                {
+                    Vector3 weightedFace = faces[t];
                     float size = weightedFace.magnitude;
                     if (!(size > 0f)) continue;
-
-                    float l01Sq = e01.sqrMagnitude;
-                    float l02Sq = e02.sqrMagnitude;
-                    float l12Sq = e12.sqrMagnitude;
-                    if (l01Sq <= 1e-20f || l02Sq <= 1e-20f || l12Sq <= 1e-20f) continue;
-
-                    Vector3 u01 = e01 * (1f / Mathf.Sqrt(l01Sq));
-                    Vector3 u02 = e02 * (1f / Mathf.Sqrt(l02Sq));
-                    Vector3 u12 = e12 * (1f / Mathf.Sqrt(l12Sq));
-
-                    float a0 = Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(u01, u02), -1f, 1f)));
-                    float a1 = Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u01, u12), -1f, 1f)));
-                    float a2 = Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u02, -u12), -1f, 1f)));
 
                     void Add(int bucket, float angle)
                     {
@@ -229,9 +244,9 @@ namespace liltoon_MCR.Indent
                         sums[bucket] += weightedFace * angle;
                         totals[bucket] += size * angle;
                     }
-                    Add(b0, a0);
-                    Add(b1, a1);
-                    Add(b2, a2);
+                    Add(bucketOfVertex[tris[3 * t]], angles[t].x);
+                    Add(bucketOfVertex[tris[3 * t + 1]], angles[t].y);
+                    Add(bucketOfVertex[tris[3 * t + 2]], angles[t].z);
                 }
             }
 
