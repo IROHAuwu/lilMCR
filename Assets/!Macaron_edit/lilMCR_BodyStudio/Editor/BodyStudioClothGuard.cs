@@ -60,7 +60,7 @@ namespace lilMCR.BodyStudio
                 float rIsl = Mathf.Sqrt(rIslSq);
 
                 // Case 1: Small rigid accessory (button/buckle/stud) tethered to its host cloth patch.
-                if (nonRigidWelds.Count >= 3 && island.Length <= 500 && rIsl <= 0.08f)
+                if (nonRigidWelds.Count >= 3 && rIsl <= 0.08f)
                 {
                     int anchorW = -1;
                     float anchorDistSq = float.MaxValue;

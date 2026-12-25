@@ -2126,6 +2126,20 @@ namespace lilMCR.BodyStudio
             return dict;
         }
 
+        /// <summary>The bone that each bone below a Merge Armature or Bone Proxy ends up on or under.</summary>
+        internal static Dictionary<Transform, Transform> ModularAvatarTargets(GameObject avatarRoot, BodyBoneMap map)
+        {
+            var targets = new Dictionary<Transform, Transform>();
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            if (bindings == null) return targets;
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                MaBoneBinding b = bindings[i];
+                if (b.SourceBone != null && b.TargetBone != null) targets[b.SourceBone] = b.TargetBone;
+            }
+            return targets;
+        }
+
         internal static List<Transform> CollectModularAvatarSourceBones(GameObject avatarRoot, BodyBoneMap map)
         {
             var result = new List<Transform>();
