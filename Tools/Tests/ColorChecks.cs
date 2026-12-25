@@ -129,7 +129,7 @@ public static class ColorChecks
         Check("photo reopen keeps material", again != saved && Mathf.Abs(again.GetFloat("_ShadowBorder") - .123f) < 1e-4f && again.GetFloat("_UseRim") == 1,
             again.name + " _ShadowBorder=" + again.GetFloat("_ShadowBorder") + " _UseRim=" + again.GetFloat("_UseRim"));
         var draft = AssetDatabase.LoadAllAssetsAtPath(Path.GetDirectoryName(AssetDatabase.GetAssetPath(again)).Replace('\\', '/') + "/Layers.asset").First(o => o.GetType().Name == "ColorRecipe");
-        Check("photo draft start", (Material)Get(draft, "start") == a && again.GetTexture("_MainTex") != tex, "start=" + ((Material)Get(draft, "start")).name + " tex=" + AssetDatabase.GetAssetPath(again.GetTexture("_MainTex")));
+        Check("photo draft start", (Material)Get(draft, "start") == a && again.GetTexture("_MainTex") == tex, "start=" + ((Material)Get(draft, "start")).name + " tex=" + AssetDatabase.GetAssetPath(again.GetTexture("_MainTex")));
         g = Groups(w)[0]; Call(w.GetType(), w, "Reopen", g); Call(w.GetType(), w, "Save", g, true, false);
         Check("photo merge", Mathf.Abs(r.sharedMaterials[0].GetFloat("_ShadowBorder") - .123f) < 1e-4f, "_ShadowBorder=" + r.sharedMaterials[0].GetFloat("_ShadowBorder"));
         Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject);
@@ -138,7 +138,8 @@ public static class ColorChecks
     static void PhotoPsd()
     {
         WritePsd(Dir + "/big.psd", 4096, 64); AssetDatabase.ImportAsset(Dir + "/big.psd");
-        var imp = (TextureImporter)AssetImporter.GetAtPath(Dir + "/big.psd"); imp.maxTextureSize = 4096; imp.npotScale = TextureImporterNPOTScale.None; imp.SaveAndReimport();
+        var imp = (TextureImporter)AssetImporter.GetAtPath(Dir + "/big.psd"); imp.maxTextureSize = 4096; imp.npotScale = TextureImporterNPOTScale.None;
+        imp.textureCompression = TextureImporterCompression.CompressedHQ; imp.anisoLevel = 7; imp.alphaIsTransparency = false; imp.SaveAndReimport();
         var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/big.psd");
         Debug.Log("COLOR INFO source psd " + tex.width + "x" + tex.height + " maxTextureSize=" + SystemInfo.maxTextureSize);
         var r = Cube(Mat("P", tex)); var w = Photo(r); var g = Groups(w)[0]; var c = ((Array)Get(g, "channels")).GetValue(0);
@@ -149,6 +150,9 @@ public static class ColorChecks
         var draft = AssetDatabase.LoadAllAssetsAtPath(dir + "/Layers.asset").First(o => o.GetType().Name == "ColorRecipe");
         var input = (Texture2D)Get(((Array)Get(draft, "channels")).GetValue(0), "input");
         Check("photo psd draft size", input.width == 4096 && input.height == 64, AssetDatabase.GetAssetPath(input) + " " + input.width + "x" + input.height);
+        var di = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(input)); var pi = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(r.sharedMaterials[0].GetTexture("_MainTex")));
+        Check("photo psd draft import settings", di.textureCompression == TextureImporterCompression.CompressedHQ && di.anisoLevel == 7, "compression=" + di.textureCompression + " aniso=" + di.anisoLevel);
+        Check("photo psd picture fills transparent pixels", pi.alphaIsTransparency && !di.alphaIsTransparency, "picture=" + pi.alphaIsTransparency + " draft=" + di.alphaIsTransparency);
         Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject);
     }
 
@@ -166,15 +170,53 @@ public static class ColorChecks
         Check("psd adjustment layers", bad.Count == 0, "silently skipped: " + string.Join(" ", bad));
     }
 
+    static void Override(TextureImporter i, string platform, TextureImporterFormat format, int size)
+        => i.SetPlatformTextureSettings(new TextureImporterPlatformSettings { name = platform, overridden = true, format = format, maxTextureSize = size });
+    static bool HasOverride(TextureImporter i, string platform, TextureImporterFormat format, int size)
+    {
+        var s = i.GetPlatformTextureSettings(platform); return s.overridden && s.format == format && s.maxTextureSize == size;
+    }
     static void PhotoExport()
     {
         var src = Png("src.png"); var si = (TextureImporter)AssetImporter.GetAtPath(Dir + "/src.png");
-        si.wrapModeU = TextureWrapMode.Clamp; si.wrapModeV = TextureWrapMode.Repeat; si.anisoLevel = 8; si.alphaIsTransparency = true; si.SaveAndReimport();
+        si.wrapModeU = TextureWrapMode.Clamp; si.wrapModeV = TextureWrapMode.Repeat; si.anisoLevel = 8; si.alphaIsTransparency = true;
+        Override(si, "Standalone", TextureImporterFormat.DXT1, 512); Override(si, "Android", TextureImporterFormat.ASTC_8x8, 1024); si.SaveAndReimport();
         src = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/src.png");
-        var o = (Texture2D)Find("Chromaloom.PhotoCraft").GetMethod("Export", All).Invoke(null, new object[] { new Texture2D(16, 16), Dir + "/out.png", src });
-        var oi = (TextureImporter)AssetImporter.GetAtPath(Dir + "/out.png");
+        Func<float, bool, string, Texture2D> export = (alpha, fill, name) =>
+        {
+            var t = new Texture2D(16, 16); t.SetPixels(Enumerable.Repeat(new Color(1, 0, 0, alpha), 256).ToArray());
+            return (Texture2D)Call(Find("Chromaloom.PhotoCraft"), null, "Export", t, Dir + "/" + name, src, fill);
+        };
+        var o = export(1, false, "out.png"); var oi = (TextureImporter)AssetImporter.GetAtPath(Dir + "/out.png");
         Check("photo import settings", o.wrapModeU == TextureWrapMode.Clamp && o.wrapModeV == TextureWrapMode.Repeat && o.anisoLevel == 8 && oi.alphaIsTransparency,
             "U=" + o.wrapModeU + " V=" + o.wrapModeV + " aniso=" + o.anisoLevel + " alphaIsTransparency=" + oi.alphaIsTransparency);
+        export(.5f, false, "clear.png"); var ci = (TextureImporter)AssetImporter.GetAtPath(Dir + "/clear.png");
+        Check("photo platform overrides", HasOverride(oi, "Standalone", TextureImporterFormat.DXT1, 512) && HasOverride(oi, "Android", TextureImporterFormat.ASTC_8x8, 1024) && !oi.GetPlatformTextureSettings("iPhone").overridden
+            && HasOverride(ci, "Standalone", TextureImporterFormat.Automatic, 512) && HasOverride(ci, "Android", TextureImporterFormat.ASTC_8x8, 1024),
+            "opaque=" + oi.GetPlatformTextureSettings("Standalone").format + " transparent=" + ci.GetPlatformTextureSettings("Standalone").format + " Android=" + ci.GetPlatformTextureSettings("Android").format);
+        si.alphaIsTransparency = false; si.SaveAndReimport(); src = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/src.png");
+        export(.5f, false, "plain.png"); export(.5f, true, "fill.png");
+        bool plain = ((TextureImporter)AssetImporter.GetAtPath(Dir + "/plain.png")).alphaIsTransparency, filled = ((TextureImporter)AssetImporter.GetAtPath(Dir + "/fill.png")).alphaIsTransparency;
+        Check("photo transparent pixels", !plain && filled, "as the source=" + plain + " PSD=" + filled);
+    }
+    static void PhotoDraftFile()
+    {
+        var draft = ScriptableObject.CreateInstance(Find("Chromaloom.ColorRecipe")); AssetDatabase.CreateAsset(draft, Dir + "/Draft.asset"); AssetDatabase.SaveAssetIfDirty(draft);
+        string head = Encoding.ASCII.GetString(File.ReadAllBytes(Dir + "/Draft.asset").Take(5).ToArray());
+        Check("photo draft is binary", head != "%YAML", "starts with " + head.Replace('\0', '.'));
+    }
+    static void PhotoSaveUntouched()
+    {
+        Texture2D one = Png("one.png"), second = Png("second.png"); var a = Mat("Untouched", one); a.SetTexture("_Main2ndTex", second); a.SetFloat("_UseMain2ndTex", 1);
+        var r = Cube(a); var w = Photo(r);
+        try
+        {
+            var g = Groups(w)[0]; var c = ((Array)Get(g, "channels")).GetValue(1);
+            Set(c, "baseTone", new Vector4(.3f, 1, 1, 1)); Call(w.GetType(), w, "Save", g, false, false); var m = r.sharedMaterials[0];
+            Check("photo save keeps an unedited texture", m != a && m.GetTexture("_MainTex") == one && m.GetTexture("_Main2ndTex") != second && m.GetTexture("_Main2ndTex"),
+                "main=" + AssetDatabase.GetAssetPath(m.GetTexture("_MainTex")) + " 2nd=" + AssetDatabase.GetAssetPath(m.GetTexture("_Main2ndTex")));
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
     }
 
     static EditorWindow Changer(GameObject go)
@@ -228,6 +270,45 @@ public static class ColorChecks
         Check("changer bake turns groups off", !(bool)Get(g, "enabled") && !(bool)Get(Get(Get(w, "working"), "outfit"), "enabled"),
             "outfit.enabled=" + Get(Get(Get(w, "working"), "outfit"), "enabled") + " partGroup.enabled=" + Get(g, "enabled") + " material=" + AssetDatabase.GetAssetPath(r.sharedMaterial));
         Object.DestroyImmediate(w); Object.DestroyImmediate(go);
+    }
+    static void SameNameRules()
+    {
+        foreach (string f in new[] { "One", "Two", "Three" }) AssetDatabase.CreateFolder(Dir, f);
+        var tex = Png("same.png"); var ms = new[] { Mat("One/cloth", tex), Mat("Two/cloth", tex), Mat("Three/cloth", tex) };
+        var go = new GameObject("CC Names"); foreach (var m in ms) Cube(m).transform.parent = go.transform;
+        var w = Changer(go);
+        try
+        {
+            Func<Material, object> entry = m => ((IList)Get(Get(w, "session"), "materials")).Cast<object>().First(e => (Material)Get(e, "material") == m);
+            Func<string> state = () => { Call(w.GetType(), w, "Analyze"); return string.Join(" ", ms.Select(m => Get(entry(m), "category").ToString())); };
+            string start = state(); object skip = Enum.Parse(Find("liltoon_MCR.ColorChanger.CCCategory"), "Skip"), auto = Get(entry(ms[1]), "auto");
+            Call(w.GetType(), w, "SetRule", entry(ms[0]), skip); string first = state();
+            Call(w.GetType(), w, "SetRule", entry(ms[1]), auto); string second = state();
+            Call(w.GetType(), w, "SetRule", entry(ms[0]), auto); string last = state(); int left = ((Array)Get(Get(w, "working"), "materialRules")).Length;
+            Check("category of one of several materials with the same name", start == "Outfit Outfit Outfit" && first == "Skip Skip Skip" && second == "Skip Outfit Skip" && last == start && left <= 1,
+                start + " / " + first + " / " + second + " / " + last + " rules=" + left);
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(go); }
+    }
+    static void ChangerBakeImport()
+    {
+        Texture2D mask = Png("alphamask.png", 64, 64), cut = Png("cutout.png", 64, 64);
+        foreach (var t in new[] { mask, cut })
+        {
+            var i = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)); i.alphaIsTransparency = t == cut;
+            if (t == cut) { Override(i, "Standalone", TextureImporterFormat.BC7, 1024); Override(i, "Android", TextureImporterFormat.EAC_R, 512); }
+            i.SaveAndReimport();
+        }
+        Material a = Mat("AlphaMask", mask), b = Mat("Cutout", cut); var root = new GameObject("CC Bake"); Renderer x = Quad(root, "A", a, new Rect(0, 0, 1, 1)), y = Quad(root, "B", b, new Rect(0, 0, 1, 1), 2);
+        Recolored(root, Blue(root, a, b), (session, result) =>
+        {
+            Call(Find("liltoon_MCR.ColorChanger.CCOutput"), null, "Export", session, result, "CC Bake");
+            Func<Renderer, TextureImporter> importer = r => (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(r.sharedMaterial.GetTexture("_MainTex")));
+            TextureImporter p = importer(x), q = importer(y);
+            Check("changer bake import settings", p.assetPath != AssetDatabase.GetAssetPath(mask) && !p.alphaIsTransparency && q.alphaIsTransparency && !p.GetPlatformTextureSettings("Standalone").overridden
+                && HasOverride(q, "Standalone", TextureImporterFormat.BC7, 1024) && HasOverride(q, "Android", TextureImporterFormat.Automatic, 512),
+                p.assetPath + " alphaIsTransparency=" + p.alphaIsTransparency + "/" + q.alphaIsTransparency + " Standalone=" + q.GetPlatformTextureSettings("Standalone").format + " Android=" + q.GetPlatformTextureSettings("Android").format);
+        });
     }
     static void EyeLayers()
     {
@@ -496,7 +577,7 @@ public static class ColorChecks
     static void OutfitTextures()
     {
         var tex = Png("point.png", 64, 64); var imp = (TextureImporter)AssetImporter.GetAtPath(Dir + "/point.png"); imp.filterMode = FilterMode.Point; imp.SaveAndReimport(); tex = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/point.png");
-        var lut = Png("lut.png", 256, 16); Material a = Mat("Lut", tex), b = Mat("Laid", tex); foreach (var m in new[] { a, b }) m.SetTexture("_ShadowColorTex", lut); a.SetFloat("_ShadowColorType", 1);
+        var lut = Png("lut.png", 256, 16); Material a = Mat("Lut", tex), b = Mat("Laid", tex); foreach (var m in new[] { a, b }) { m.SetTexture("_ShadowColorTex", lut); m.SetFloat("_UseShadow", 1); } a.SetFloat("_ShadowColorType", 1);
         var root = new GameObject("CC Textures"); Quad(root, "A", a, new Rect(0, 0, 1, 1)); Quad(root, "B", b, new Rect(0, 0, 1, 1), 2);
         var c = Recolor(root, (a, "Outfit"), (b, "Outfit")); var o = Get(c, "outfit"); Set(o, "enabled", true); Set(o, "customized", true); Set(o, "baseColor", new Color(.2f, .3f, .9f));
         Recolored(root, c, (session, result) =>
@@ -506,6 +587,87 @@ public static class ColorChecks
             var baked = (Texture2D)Call(Find("liltoon_MCR.ColorChanger.CCGpu"), null, "BakeAutoAlpha", main, "point");
             Check("point filter stays", main.filterMode == FilterMode.Point && baked.filterMode == FilterMode.Point, "preview=" + main.filterMode + " build=" + baked.filterMode); Object.DestroyImmediate(baked);
         });
+    }
+
+    static Component Blue(GameObject root, params Material[] outfit)
+    {
+        var c = Recolor(root, outfit.Select(m => (m, "Outfit")).ToArray()); var o = Get(c, "outfit"); Set(o, "enabled", true); Set(o, "customized", true); Set(o, "baseColor", new Color(.2f, .3f, .9f)); return c;
+    }
+    static void SwitchedOffFeatures()
+    {
+        Texture2D tex = Png("feature.png", 64, 64), cap = Png("cap.png", 32, 32); Material a = Mat("Off", tex), b = Mat("On", tex); foreach (var m in new[] { a, b }) m.SetTexture("_MatCapTex", cap);
+        Action<string, Action<GameObject>, Action<Component, object, object>> run = (name, prepare, check) =>
+        {
+            var root = new GameObject(name); Quad(root, "A", a, new Rect(0, 0, 1, 1)); Quad(root, "B", b, new Rect(0, 0, 1, 1), 2); prepare?.Invoke(root);
+            var c = Blue(root, a, b); Recolored(root, c, (session, result) => check(c, session, result));
+        };
+        Func<object, int> count = result => ((IList)Get(result, "textures")).Count;
+        Func<object, bool> recolored = result => CloneOf(result, a).GetTexture("_MatCapTex") is RenderTexture && CloneOf(result, b).GetTexture("_MatCapTex") is RenderTexture;
+        run("CC Off", null, (c, session, result) =>
+        {
+            Check("feature that stays off", CloneOf(result, a).GetTexture("_MatCapTex") == cap && CloneOf(result, a).GetTexture("_MainTex") is RenderTexture && count(result) == 1, "textures=" + count(result));
+            using (var all = (IDisposable)Call(session.GetType(), session, "Generate", c, null, true)) Check("bake recolors every texture", recolored(all) && count(all) == 2, "textures=" + count(all));
+        });
+        run("CC Clip", root =>
+        {
+            var clip = new AnimationClip { legacy = true }; trash.Add(clip); clip.SetCurve("A", typeof(MeshRenderer), "material._UseMatCap", AnimationCurve.Constant(0, 1, 1)); root.AddComponent<Animation>().AddClip(clip, "on");
+        }, (c, session, result) => Check("feature that a clip switches on", recolored(result), "textures=" + count(result)));
+        run("CC Menu", root =>
+        {
+            var radial = root.AddComponent(Find("lilMCR.MenuStudio.MacaronMenuRadial")); var drive = Activator.CreateInstance(Find("lilMCR.MenuStudio.MSDrive")); Set(drive, "property", "_UseMatCap"); ((IList)Get(radial, "drives")).Add(drive);
+        }, (c, session, result) => Check("feature that a component switches on", recolored(result), "textures=" + count(result)));
+        b.SetFloat("_UseMatCap", 1);
+        run("CC Shared", null, (c, session, result) => Check("feature that is on for another material", recolored(result) && count(result) == 2 && CloneOf(result, a).GetTexture("_MatCapTex") == CloneOf(result, b).GetTexture("_MatCapTex"), "textures=" + count(result)));
+    }
+    static void ReusedPreviewTextures()
+    {
+        var m = Mat("Reuse", Png("reuse.png", 64, 64)); var root = new GameObject("CC Reuse"); Quad(root, "Q", m, new Rect(0, 0, 1, 1)); var c = Blue(root, m);
+        Recolored(root, c, (session, shown) =>
+        {
+            var old = (RenderTexture)CloneOf(shown, m).GetTexture("_MainTex"); var before = Pixels(old); Set(Get(c, "outfit"), "baseColor", new Color(.1f, .7f, .2f)); Color[] want;
+            using (var fresh = (IDisposable)Call(session.GetType(), session, "Generate", c, null, false)) want = Pixels((RenderTexture)CloneOf(fresh, m).GetTexture("_MainTex"));
+            using (var next = (IDisposable)Call(session.GetType(), session, "Generate", c, shown, false))
+            {
+                var main = (RenderTexture)CloneOf(next, m).GetTexture("_MainTex");
+                Check("preview writes its textures again", main == old && ((IList)Get(shown, "textures")).Count == 0 && want.SequenceEqual(Pixels(main)) && !want.SequenceEqual(before), "same texture=" + (main == old) + " left=" + ((IList)Get(shown, "textures")).Count);
+            }
+        });
+    }
+    static void MaskFiles()
+    {
+        var m = Mat("Masked", Png("masked.png", 64, 64)); var root = new GameObject("CC Masks"); Quad(root, "Q", m, new Rect(0, 0, 1, 1)); var c = Blue(root, m); const string folder = "Temp/ColorChecksMasks";
+        try
+        {
+            Recolored(root, c, (session, result) =>
+            {
+                var made = new List<Texture2D>(); int alive = 0; var o = Get(c, "outfit");
+                Call(session.GetType(), session, "MakeMasks", o, (Action<string, Texture2D>)((name, mask) => { alive = Math.Max(alive, made.Count(t => t)); made.Add(mask); }));
+                Texture2D failedOne = null; bool threw = false;
+                try { Call(session.GetType(), session, "MakeMasks", o, (Action<string, Texture2D>)((name, mask) => { failedOne = mask; throw new IOException("full"); })); } catch (Exception) { threw = true; }
+                Check("one mask in memory at a time", made.Count > 1 && alive == 0 && !made.Any(t => t) && threw && !failedOne, "masks=" + made.Count + " alive=" + alive);
+                Call(Find("liltoon_MCR.ColorChanger.CCOutput"), null, "ExportMasks", session, o, folder); int files = Directory.GetFiles(folder, "*.png").Length;
+                Check("mask files", files == made.Count, "files=" + files);
+            });
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+    static Color[] Drawn(Texture t)
+    {
+        var old = RenderTexture.active; var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32);
+        try { Graphics.Blit(t, rt); return Pixels(rt); } finally { RenderTexture.active = old; RenderTexture.ReleaseTemporary(rt); }
+    }
+    static void BuildTexture()
+    {
+        var gpu = Find("liltoon_MCR.ColorChanger.CCGpu"); var rt = (RenderTexture)Call(gpu, null, "NewColorRT", 64, 64); string path = Dir + "/Baked.asset";
+        try
+        {
+            var old = RenderTexture.active; Graphics.Blit(Png("bake.png", 64, 64), rt); RenderTexture.active = old;
+            var t = (Texture2D)Call(gpu, null, "BakeAutoAlpha", rt, "Baked"); bool readable = t.isReadable; int mips = t.mipmapCount; var format = t.format; var want = Drawn(t);
+            AssetDatabase.CreateAsset(t, path); AssetDatabase.SaveAssetIfDirty(t); Resources.UnloadAsset(t); t = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            var got = Drawn(t); Check("build texture without a copy in memory", !readable && !t.isReadable && t.streamingMipmaps && t.mipmapCount == mips && t.format == format && want.SequenceEqual(got) && Far(got[0], new Color(200 / 255f, 80 / 255f, 60 / 255f)) < .03f,
+                "readable=" + readable + "/" + t.isReadable + " streaming=" + t.streamingMipmaps + " mips=" + mips + "/" + t.mipmapCount + " " + format + "/" + t.format + " pixel=" + got[0]);
+        }
+        finally { Call(gpu, null, "Release", rt); }
     }
 
     static Shader McrShader() => AssetDatabase.FindAssets("t:Shader").Select(g => AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(g))).FirstOrDefault(x => x && x.FindPropertyIndex("_MCR_Main2ndTexHSVG") >= 0);
@@ -552,6 +714,27 @@ public static class ColorChecks
         }
         finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
     }
+    static void PhotoPsdMemory()
+    {
+        WritePsd(Dir + "/memory.psd", 64, 64); AssetDatabase.ImportAsset(Dir + "/memory.psd"); var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/memory.psd");
+        var r = Cube(Mat("Memory", tex)); var w = Photo(r); var t = w.GetType();
+        try
+        {
+            var g = Groups(w)[0]; var c = ((Array)Get(g, "channels")).GetValue(0); var d = Get(c, "psd"); if (d == null) throw new Exception("psd not indexed: " + Get(c, "psdNote"));
+            Func<Color[]> picture = () => Pixels((RenderTexture)Get(d, "composite")); Func<long> cost = () => (long)Get(w, "historyBytes"); Action<bool> step = redo => Call(t, w, "History", g, c, redo);
+            Call(t, w, "Changed", g, c, null, null); var full = picture(); var row = ((IList)Get(d, "roots"))[0]; if (!(Object)Get(row, "pixels") || full.Any(p => p.a < 1)) throw new Exception("the layer is not shown");
+            Call(t, w, "DeletePsdLayer", g, c, row); long deleted = cost(); bool gone = picture().All(p => p.a == 0);
+            step(false); bool back = full.SequenceEqual(picture()); step(true); bool again = picture().All(p => p.a == 0); step(false);
+            Check("photo deleted PSD layer", deleted < 4096 && gone && back && again && full.SequenceEqual(picture()), "undo bytes=" + deleted + " gone=" + gone + " undo=" + back + " redo=" + again);
+
+            Call(d.GetType(), d, "Unload"); bool free = !(Object)Get(row, "pixels") && !(Object)Get(d, "composite");
+            Call(t, w, "Changed", g, c, null, null); Check("photo unloaded PSD comes back", free && full.SequenceEqual(picture()), "unloaded=" + free);
+
+            var other = Png("other.png", 64, 64); Call(t, w, "Replace", g, c, other); long replaced = cost(); bool now = (Texture2D)Get(c, "input") == other && Get(c, "psd") == null;
+            step(false); Check("photo replaced PSD", replaced < 4096 && now && (Texture2D)Get(c, "input") == tex && Get(c, "psd") == d && full.SequenceEqual(picture()), "undo bytes=" + replaced + " replaced=" + now);
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
+    }
     static void PhotoReopenOtherShader()
     {
         var mcr = McrShader(); if (!mcr) { Debug.Log("COLOR SKIP photo reopen with another shader needs a lilMCR shader"); return; }
@@ -582,6 +765,8 @@ public static class ColorChecks
         Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
         Pixels("ears on the hair texture", EarsOnHairTexture); Pixels("hair outlines", HairOutlines); Pixels("outfit textures", OutfitTextures);
         Pixels("photo layer region", PhotoLayerRegion); Pixels("photo PSD copy and move", PhotoPsdCopyAndMove);
+        Pixels("switched off features", SwitchedOffFeatures); Pixels("reused preview textures", ReusedPreviewTextures); Pixels("mask files", MaskFiles); Pixels("build texture", BuildTexture);
+        Pixels("photo PSD memory", PhotoPsdMemory); Test("photo export", PhotoExport); Test("photo draft file", PhotoDraftFile);
     }
     public static string RunAll()
     {
@@ -599,7 +784,7 @@ public static class ColorChecks
             bake = cc + "/CC Bake"; hadRoot = AssetDatabase.IsValidFolder(root = Path.GetDirectoryName(cc).Replace('\\', '/'));
             AssetDatabase.CreateFolder("Assets", "ColorChecksTemp");
             Test("palettes", Palettes); Test("photo undo", PhotoUndo); Test("photo reopen", PhotoReopen); Test("photo psd", PhotoPsd);
-            Test("psd keys", PsdKeys); Test("photo export", PhotoExport); Test("changer undo", ChangerUndo); Dialog("changer remove", ChangerRemoveUndo);
+            Test("psd keys", PsdKeys); Test("photo save untouched", PhotoSaveUntouched); Test("same name rules", SameNameRules); Pixels("changer bake import", ChangerBakeImport); Test("changer undo", ChangerUndo); Dialog("changer remove", ChangerRemoveUndo);
             Dialog("changer bake", ChangerBake); Test("eye layers", EyeLayers); Test("tone mask", ToneMask); Test("texts", Texts);
             Pixels("tone pixels", TonePixels); Pixels("part tone pixels", PartTonePixels);
             Fixed(); Pixels("photo reopen with another shader", PhotoReopenOtherShader);

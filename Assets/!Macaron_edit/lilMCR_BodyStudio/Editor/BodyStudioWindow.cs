@@ -357,6 +357,7 @@ namespace lilMCR.BodyStudio
 
         private void HandleUndoRedo()
         {
+            BodyStudioPosePreview.Stop();   // measures again below
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
             regionExpanded.Clear();
@@ -744,6 +745,8 @@ namespace lilMCR.BodyStudio
         private void RefreshCachesNow()
         {
             bool wasDirty = cachesDirty;
+            // Everything is measured again below, from the skeleton as it stands in the scene: not from a posed one.
+            if (wasDirty) BodyStudioPosePreview.Stop();
             cachesDirty = false;
             nextAutoRefreshTime = EditorApplication.timeSinceStartup + 2.0;
 
@@ -3173,6 +3176,7 @@ namespace lilMCR.BodyStudio
                     GUILayout.FlexibleSpace();
                     if (GUILayout.Button(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, 96f)))
                     {
+                        BodyStudioPosePreview.Stop();
                         BodyStudioCircumference.InvalidateCache(avatar);
                         cachedBaseMetricsAvatarId = 0;
                         RecomputeMetricsNow(forceCircumferences: true);

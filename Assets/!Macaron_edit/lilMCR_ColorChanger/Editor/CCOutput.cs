@@ -201,10 +201,13 @@ namespace liltoon_MCR.ColorChanger
                 imp.wrapModeV = kv.Key.wrapModeV;
                 imp.wrapModeW = kv.Key.wrapModeW;
                 imp.filterMode = kv.Key.filterMode;
-                imp.alphaIsTransparency = true;
+                Texture2D source;
+                r.sources.TryGetValue(kv.Key, out source);
+                imp.alphaIsTransparency = source == null || source.alphaIsTransparency;
                 imp.maxTextureSize = Mathf.Max(kv.Key.width, kv.Key.height) > 2048 ? 4096 : 2048;
                 imp.textureCompression = TextureImporterCompression.CompressedHQ;
                 imp.streamingMipmaps = true;
+                CopyPlatformSettings(source, imp);
                 imp.SaveAndReimport();
             }
 
@@ -246,6 +249,28 @@ namespace liltoon_MCR.ColorChanger
             return folder;
         }
 
+        // The size and format that the source has for one platform only. A format without color stays out: the recolored picture needs it.
+        static void CopyPlatformSettings(Texture2D source, TextureImporter target)
+        {
+            var from = source != null ? AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(source)) as TextureImporter : null;
+            if(from == null) return;
+            foreach(string platform in new[] { "Standalone", "Android", "iPhone" })
+            {
+                TextureImporterPlatformSettings s = from.GetPlatformTextureSettings(platform);
+                if(!s.overridden) continue;
+                switch(s.format)
+                {
+                    case TextureImporterFormat.Alpha8: case TextureImporterFormat.R8: case TextureImporterFormat.R16: case TextureImporterFormat.RFloat: case TextureImporterFormat.RHalf:
+                    case TextureImporterFormat.RG16: case TextureImporterFormat.RG32: case TextureImporterFormat.RGFloat: case TextureImporterFormat.RGHalf:
+                    case TextureImporterFormat.BC4: case TextureImporterFormat.BC5: case TextureImporterFormat.EAC_R: case TextureImporterFormat.EAC_R_SIGNED:
+                    case TextureImporterFormat.EAC_RG: case TextureImporterFormat.EAC_RG_SIGNED:
+                        s.format = TextureImporterFormat.Automatic;
+                        break;
+                }
+                target.SetPlatformTextureSettings(s);
+            }
+        }
+
         // Different jobs can normalize to the same name. Also protect files from an earlier
         // export in the same second, including case-only differences on Windows.
         static HashSet<string> UsedNames(string folder)
@@ -262,26 +287,19 @@ namespace liltoon_MCR.ColorChanger
             return n;
         }
 
-        public static void ExportMasks(List<KeyValuePair<string, Texture2D>> masks, string folder)
+        public static void ExportMasks(CCSession session, CCOutfitSettings settings, string folder)
         {
             Directory.CreateDirectory(folder);
             var used = UsedNames(folder);
-            var files = new List<string>(masks.Count);
-            try
+            var files = new List<string>();
+            session.MakeMasks(settings, (name, mask) =>
             {
-                foreach(var kv in masks)
-                {
-                    string file = Unique(used, Path.GetFileNameWithoutExtension(kv.Key), ".png");
-                    byte[] png = kv.Value.EncodeToPNG();
-                    using(var output = new FileStream(Path.Combine(folder, file), FileMode.CreateNew, FileAccess.Write))
-                        output.Write(png, 0, png.Length);
-                    files.Add(file);
-                }
-            }
-            finally
-            {
-                foreach(var kv in masks) if(kv.Value != null) UnityEngine.Object.DestroyImmediate(kv.Value);
-            }
+                string file = Unique(used, Path.GetFileNameWithoutExtension(name), ".png");
+                byte[] png = mask.EncodeToPNG();
+                using(var output = new FileStream(Path.Combine(folder, file), FileMode.CreateNew, FileAccess.Write))
+                    output.Write(png, 0, png.Length);
+                files.Add(file);
+            });
             string data = Application.dataPath.Replace('\\', '/');
             string full = Path.GetFullPath(folder).Replace('\\', '/');
             if(full != data && !full.StartsWith(data + "/", StringComparison.Ordinal)) return;

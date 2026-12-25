@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using liltoon_MCR;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
@@ -101,6 +102,10 @@ namespace lilMCR.MenuStudio
 
         // exclusive group
         bool showExclusive, showMore;
+        // what the open panel lists, collected once per model: the scan of the avatar is too much for every GUI event
+        HashSet<string> exclusiveParams;
+        List<KeyValuePair<string, ModularAvatarMenuItem>> exclusiveRows;
+        MSModel exclusiveFor;
         int externalHover = -1;     // slot under a Hierarchy drag (-1 = none)
         int externalFrac = -1;      // -1 before / 1 after
 
@@ -162,6 +167,7 @@ namespace lilMCR.MenuStudio
 
         void ForceDirty()
         {
+            exclusiveFor = null;
             forceNextRebuild = true;
             doctorDirty = true;
             needsRebuild = true;
@@ -248,6 +254,7 @@ namespace lilMCR.MenuStudio
             var selAsset = selected != null ? selected.asset : null;
             int selIndex = selected != null ? selected.assetIndex : -1;
             string selVfPath = selected != null ? selected.vfCurrentPath : null;
+            var selVfComp = selected != null ? selected.vfComponent : null;
             var selLiComp = selected != null ? selected.liComponent : null;
             int selLiCostumeIdx = selected != null ? selected.liCostumeIndex : -1;
 
@@ -273,7 +280,10 @@ namespace lilMCR.MenuStudio
             selected = null;
             if (page != null)
             {
-                foreach (var s in page.slots)
+                // Two VRCFury toggles may have one path: the one of the same component first.
+                if (selVfComp != null && !string.IsNullOrEmpty(selVfPath))
+                    selected = page.slots.Find(s => s.vfComponent == selVfComp && string.Equals(s.vfCurrentPath, selVfPath, StringComparison.Ordinal));
+                if (selected == null) foreach (var s in page.slots)
                 {
                     if ((selItem != null && s.item == selItem && s.installTarget == selTarget)
                         || (!string.IsNullOrEmpty(selVfPath) && string.Equals(s.vfCurrentPath, selVfPath, StringComparison.Ordinal))
@@ -290,7 +300,7 @@ namespace lilMCR.MenuStudio
         {
             InitStyles();
             // the icon library and capture panels belong to one item: picking another one closes them
-            object current = selected == null ? null : selected.item != null ? (object)selected.item : selected.liComponent != null ? (object)(selected.liComponent.GetInstanceID() + ":" + selected.liCostumeIndex) : selected.vfComponent != null ? (object)selected.vfCurrentPath : selected.asset != null ? (object)selected.asset : selected;
+            object current = selected == null ? null : selected.item != null ? (object)selected.item : selected.liComponent != null ? (object)(selected.liComponent.GetInstanceID() + ":" + selected.liCostumeIndex) : selected.vfComponent != null ? (object)(selected.vfComponent.GetInstanceID() + ":" + selected.vfCurrentPath) : selected.asset != null ? (object)selected.asset : selected;
             if (!Equals(current, panelsFor))
             {
                 panelsFor = current;
@@ -306,7 +316,7 @@ namespace lilMCR.MenuStudio
                 cycleState = 0;
             }
             MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("用 8 格圓盤整理 Expression 選單；結果都是一般的 MA 物件。"));
-            ML.LanguagePopup();
+            if (ML.LanguagePopup()) exclusiveFor = null;
 
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -1045,6 +1055,7 @@ namespace lilMCR.MenuStudio
                     if (sector > 0)
                     {
                         var s = shown[sector - 1];
+                        if (s.kind == MSSlotKind.More && s.submenu != null) { Navigate(s.submenu); e.Use(); return; }
                         if (s.kind == MSSlotKind.More) { split++; selected = null; e.Use(); return; }
                         selected = s;
                         renameFor = null;
@@ -1183,7 +1194,7 @@ namespace lilMCR.MenuStudio
                     var menu = new GenericMenu();
                     var a = src; var b = dst;
                     // Merging takes the folder's contents out of it (may need an unpack); nesting moves the folder as a whole.
-                    if (a.Editable && b.submenu.Editable)
+                    if (MSEdit.CanMergeSubmenus(a, b))
                         menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => Restructure(new[] { a }, () => MSEdit.MergeSubmenus(a, b), true));
                     if (MSEdit.CanDropIntoPage(a, b.submenu))
                         menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => Restructure(new[] { a }, () => MSEdit.Nest(a, b, avatar)));
@@ -1210,7 +1221,12 @@ namespace lilMCR.MenuStudio
             }
             int index = dstIndex + (hoverZone > 0 ? 1 : 0);
             int maxPageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
-            if (dst.kind == MSSlotKind.More) index = offset + maxPageCap;
+            if (dst.kind == MSSlotKind.More && dst.submenu != null && !src.IsVrcFury)
+            {
+                if (MSEdit.CanDropIntoPage(src, dst.submenu) && MSEdit.Move(src, dst.submenu, 0, avatar)) ForceDirty();
+                return;
+            }
+            if (dst.kind == MSSlotKind.More && dst.submenu == null) index = offset + maxPageCap;
             if (MSEdit.Move(src, page, index, avatar)) ForceDirty();
         }
 
@@ -1750,7 +1766,11 @@ namespace lilMCR.MenuStudio
             GUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(new GUIContent(MSText.T("互斥…"), MSText.T("勾選要和它互斥的開關：同時只會開一個。")))) showExclusive = !showExclusive;
+                if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(new GUIContent(MSText.T("互斥…"), MSText.T("勾選要和它互斥的開關：同時只會開一個。"))))
+                {
+                    showExclusive = !showExclusive;
+                    exclusiveFor = null;
+                }
             }
             if (showExclusive && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) DrawExclusive(item);
             DrawMoveTo(s);
@@ -1950,7 +1970,7 @@ namespace lilMCR.MenuStudio
             for (var t = it.transform.parent; t != null && (avatar == null || t != avatar.transform); t = t.parent)
             {
                 var up = t.GetComponent<ModularAvatarMenuItem>();
-                if (up != null) parts.Insert(0, MSEdit.PlainName(up.gameObject.name));
+                if (up != null) parts.Insert(0, MSEdit.ShownName(up.gameObject));
             }
             return parts.Count == 0 ? MSText.T("根選單") : string.Join(" / ", parts.ToArray());
         }
@@ -2073,27 +2093,17 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 if (avatar == null) return;
-                var mergeParams = new HashSet<string>();
-                foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
-                    if (merge.animator is UnityEditor.Animations.AnimatorController ctrl && ctrl != null)
-                        foreach (var cp in ctrl.parameters) mergeParams.Add(cp.name);
-                MSFx.AddMergeMotionParameters(avatar.gameObject, mergeParams);
+                if (exclusiveFor == null || exclusiveFor != model) CollectExclusive();
+                var mergeParams = exclusiveParams;
                 if (DrivenByAnimator(item, mergeParams))
                 {
                     EditorGUILayout.LabelField(MSText.T("這個開關由角色原本的動畫控制，不能設互斥。"), EditorStyles.wordWrappedMiniLabel);
                     return;
                 }
-                EditorGUILayout.LabelField(MSText.F("和「{0}」互斥（同時只會開一個）：", MSEdit.PlainName(item.gameObject.name)), EditorStyles.miniBoldLabel);
+                EditorGUILayout.LabelField(MSText.F("和「{0}」互斥（同時只會開一個）：", MSEdit.ShownName(item.gameObject)), EditorStyles.miniBoldLabel);
                 string group = MSEdit.ParamOf(item);
-                var rows = new List<KeyValuePair<string, ModularAvatarMenuItem>>();
-                foreach (var it in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
-                {
-                    if (it == item || it.Control == null || it.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
-                    if (EditorUtility.IsPersistent(it) || it.GetComponent<MacaronMenuCycle>() != null || it.GetComponent<MacaronMenuSnapshot>() != null) continue;
-                    rows.Add(new KeyValuePair<string, ModularAvatarMenuItem>(MenuPath(it), it));
-                }
+                var rows = exclusiveRows.FindAll(r => r.Value != null && r.Value != item);
                 if (rows.Count == 0) { EditorGUILayout.LabelField(MSText.T("選單裡沒有其他開關。"), EditorStyles.miniLabel); return; }
-                rows.Sort((a, b) => a.Key == b.Key ? 0 : string.CompareOrdinal(a.Key, b.Key));
                 string folder = null;
                 foreach (var row in rows)
                 {
@@ -2103,7 +2113,7 @@ namespace lilMCR.MenuStudio
                     bool on = !string.IsNullOrEmpty(group) && MSEdit.ParamOf(it) == group;
                     using (new EditorGUI.DisabledScope(locked))
                     {
-                        var label = new GUIContent("   " + MSEdit.PlainName(it.gameObject.name), locked ? MSText.T("由角色原本的動畫控制，不能設互斥。") : "");
+                        var label = new GUIContent("   " + MSEdit.ShownName(it.gameObject), locked ? MSText.T("由角色原本的動畫控制，不能設互斥。") : "");
                         bool next = EditorGUILayout.ToggleLeft(label, on);
                         if (next != on && !locked)
                         {
@@ -2116,9 +2126,27 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        void CollectExclusive()
+        {
+            exclusiveFor = model;
+            exclusiveParams = new HashSet<string>();
+            foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
+                if (merge.animator is UnityEditor.Animations.AnimatorController ctrl && ctrl != null && !MSVrcFury.IsEditorOnly(merge.transform, avatar.transform))
+                    foreach (var cp in ctrl.parameters) exclusiveParams.Add(cp.name);
+            MSFx.AddMergeMotionParameters(avatar.gameObject, exclusiveParams);
+            var rows = new List<KeyValuePair<string, ModularAvatarMenuItem>>();
+            foreach (var it in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            {
+                if (it.Control == null || it.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle || MSVrcFury.IsEditorOnly(it.transform, avatar.transform)) continue;
+                if (EditorUtility.IsPersistent(it) || it.GetComponent<MacaronMenuCycle>() != null || it.GetComponent<MacaronMenuSnapshot>() != null) continue;
+                rows.Add(new KeyValuePair<string, ModularAvatarMenuItem>(MenuPath(it), it));
+            }
+            exclusiveRows = rows.OrderBy(r => r.Key, StringComparer.Ordinal).ToList();
+        }
+
         void DrawMoveTo(MSSlot s)
         {
-            if (!MSEdit.CanMove(s) && !s.NeedsUnpack) return;   // Restructure asks to unpack only if an Install Target can't do it
+            if ((!MSEdit.CanMove(s) && !s.NeedsUnpack) || MSEdit.StaysInItsMenu(s)) return;   // Restructure asks to unpack only if an Install Target can't do it
             if (GUILayout.Button(MSText.T("移到其他選單…")))
             {
                 var menu = new GenericMenu();

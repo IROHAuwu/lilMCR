@@ -4,9 +4,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using lilMCR.MenuStudio;
 using liltoon_MCR;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
@@ -361,9 +363,133 @@ public static class CoreChecks
         }
     });
 
+    // The converted materials of an avatar; everything made for them is deleted again.
+    static void WithConvertedFolder(string avatarName, Action<string> check)
+    {
+        string folder = MacaronCore.ConvertedMaterialsDir + "/" + avatarName, made = folder;
+        while (!AssetDatabase.IsValidFolder(Path.GetDirectoryName(made).Replace('\\', '/'))) made = Path.GetDirectoryName(made).Replace('\\', '/');
+        try { check(folder); }
+        finally { AssetDatabase.DeleteAsset(made); }
+    }
+
+    // A duplicated avatar shares its clips: they keep the original material, so a copy made for them would be used by nothing.
+    static void CheckNoUnusedCopies() => InOpenScene("UnusedCopyCheck", avatar =>
+    {
+        Part(avatar.transform, "Coat", MacaronMaterial("Worn"));
+        Material swapped = MacaronMaterial("Swapped"), plain = LilMaterial("Plain");
+        swapped.SetFloat("_MCR_OccEnable", 1f);
+        EditorUtility.SetDirty(swapped);
+        AnimatorController controller = Controller("Swaps", SwapClip("Coat", swapped));
+        AnimationClip second = SwapClip("Coat", plain);
+        AssetDatabase.AddObjectToAsset(second, controller);
+        controller.AddMotion(second);
+        avatar.AddComponent<Animator>().runtimeAnimatorController = controller;
+        AssetDatabase.SaveAssets();
+        MacaronCore.InvalidateOwnershipCache();
+
+        GameObject twin = Object.Instantiate(avatar);
+        twin.name = "UnusedCopyTwin";
+        try
+        {
+            WithConvertedFolder(twin.name, folder =>
+            {
+                void OnlyWorn(string step)
+                {
+                    string[] files = Directory.GetFiles(folder, "*.mat").Select(Path.GetFileName).ToArray();
+                    string worn = Path.GetFileName(AssetDatabase.GetAssetPath(twin.GetComponentInChildren<Renderer>().sharedMaterial));
+                    Require(files.SequenceEqual(new[] { worn }), step + ": worn " + worn + ", files " + string.Join(", ", files));
+                }
+                MacaronDepthSource.Ensure(twin);
+                for (int run = 1; run <= 2; run++)
+                {
+                    int switched = MacaronDepthSource.DisableDepthFeaturesForPcssOnly(twin);
+                    OnlyWorn("PCSS only, run " + run);
+                    Require(switched == (run == 1 ? 1 : 0), "PCSS only, run " + run + " counts " + switched + " materials");
+                }
+                Require(swapped.GetFloat("_MCR_OccEnable") > 0.5f, "the other avatar's material was changed");
+                Require(MacaronContainer.FindDepthSource(twin) != null, "the depth light the clip's material needs is gone");
+                for (int run = 1; run <= 2; run++)
+                {
+                    MacaronConverter.PcssOnlyConvertResult result = MacaronConverter.ConvertAvatarForPcssOnly(twin);
+                    OnlyWorn("Convert, run " + run);
+                    Require(result.Converted == 0 && result.Reset == 1 && result.Skipped == 2, $"Convert, run {run}: {result.Converted} / {result.Reset} / {result.Skipped}");
+                }
+            });
+        }
+        finally { Object.DestroyImmediate(twin); }
+    });
+
+    // Restore takes the Light Adjuster away while another module stays below lilMCR: no menu and no switch without a function.
+    static void CheckRestoreRemovesMasterSwitch() => InOpenScene("RestoreMenuCheck", avatar =>
+    {
+        const string cleanup = "Macaron.Converter.RestoreCleanup";
+        bool hadCleanup = EditorPrefs.HasKey(cleanup), oldCleanup = EditorPrefs.GetBool(cleanup, true);
+        bool[] items = Enumerable.Range(0, MacaronLightAdjuster.ItemCount).Select(MacaronLightAdjuster.ItemEnabled).ToArray();
+        var window = ScriptableObject.CreateInstance<MacaronConverter>();
+        try
+        {
+            WithConvertedFolder(avatar.name, folder =>
+            {
+                Material original = Part(avatar.transform, "Body", LilMaterial("Body"));
+                var renderer = avatar.GetComponentInChildren<MeshRenderer>();
+                MacaronConverter.ConvertAvatarForPcssOnly(avatar);
+                for (int i = 0; i < items.Length; i++) MacaronLightAdjuster.SetItemEnabled(i, true);
+                Require(MacaronLightAdjuster.Generate(avatar, Folder) == MacaronLightAdjuster.Result.Added, "no Light Adjuster");
+                Transform root = MacaronContainer.FindRoot(avatar), other = Child(root, MacaronContainer.ParamCompressorName);
+                Undo.RegisterCreatedObjectUndo(other.gameObject, "Other module");
+                bool Menu() => root.Find(MacaronContainer.MasterSwitchName) != null && root.GetComponent<ModularAvatarMenuItem>() != null && root.GetComponent<ModularAvatarMenuInstaller>() != null;
+                Require(Menu(), "the menu to remove is missing");
+                Undo.IncrementCurrentGroup();
+
+                EditorPrefs.SetBool(cleanup, true);
+                typeof(MacaronConverter).GetField("avatar", Instance).SetValue(window, avatar);
+                typeof(MacaronConverter).GetMethod("Restore", Instance).Invoke(window, null);
+                Require(renderer.sharedMaterial == original && MacaronContainer.FindLightAdjuster(avatar) == null, "Restore did not run");
+                Require(root != null && other != null, "the other module was removed");
+                Require(root.Find(MacaronContainer.MasterSwitchName) == null, "a switch that drives nothing stays");
+                Require(root.GetComponent<ModularAvatarMenuItem>() == null && root.GetComponent<ModularAvatarMenuInstaller>() == null, "an empty menu stays");
+                Undo.PerformUndo();
+                Require(Menu() && MacaronContainer.FindLightAdjuster(avatar) != null && renderer.sharedMaterial != original, "undo of Restore");
+            });
+        }
+        finally
+        {
+            Object.DestroyImmediate(window);
+            for (int i = 0; i < items.Length; i++) MacaronLightAdjuster.SetItemEnabled(i, items[i]);
+            if (hadCleanup) EditorPrefs.SetBool(cleanup, oldCleanup); else EditorPrefs.DeleteKey(cleanup);
+        }
+    });
+
+    // Menu Studio controls become clips only in the build: the tools have to know them before, also on an avatar that is switched off.
+    static void CheckMenuStudioDepthSwitch() => InOpenScene("MenuStudioDepthCheck", avatar =>
+    {
+        Material coat = Part(avatar.transform, "Coat", MacaronMaterial("Coat"));
+        MacaronDepthSource.Ensure(avatar);
+        MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar);
+        Require(MacaronContainer.FindDepthSource(avatar) == null, "a depth light without any use stays");
+
+        Transform control = Child(avatar.transform, "Radial");
+        var drive = new MSDrive { target = avatar.transform.Find("Coat").gameObject, kind = MSDriveKind.MaterialFloat, property = "_MCR_SkinEnable" };
+        control.gameObject.AddComponent<MacaronMenuRadial>().drives.Add(drive);
+        Require(!MacaronCore.HasAnimatedDepthProps(avatar), "another property counts as a depth switch");
+        drive.property = "_MCR_OccEnable";
+        foreach (bool active in new[] { true, false })
+        {
+            avatar.SetActive(active);
+            Require(MacaronDepthSource.NeedsDepthSource(avatar), "avatar active=" + active + ": the depth light would be removed");
+            Require(MacaronCore.CollectAnimatedMaterials(avatar).Depth.SetEquals(new[] { coat }), "avatar active=" + active + ": the material was not found");
+        }
+        MacaronDepthSource.Ensure(avatar);
+        MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar);
+        Require(MacaronContainer.FindDepthSource(avatar) != null, "the depth light the control needs was removed");
+        control.gameObject.SetActive(false);
+        Require(!MacaronDepthSource.NeedsDepthSource(avatar), "a control that is switched off counts");
+    });
+
     static readonly Action[] OpenSceneChecks =
     {
         CheckMergeMotion, CheckConverterOutfitSwaps, CheckIndirectOwners, CheckVrcFurySwitches, CheckDepthStatusInactiveAvatar, CheckUntouchedInstaller,
+        CheckNoUnusedCopies, CheckRestoreRemovesMasterSwitch, CheckMenuStudioDepthSwitch,
     };
 
     static string RunChecks(IEnumerable<Action> checks, out int failed)

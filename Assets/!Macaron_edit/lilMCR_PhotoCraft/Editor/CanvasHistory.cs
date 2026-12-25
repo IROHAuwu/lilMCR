@@ -90,8 +90,8 @@ namespace Chromaloom
         {
             if(!texture)return 0;
             long pixels=(long)texture.width*texture.height;
-            // Rendered edit buffers are ARGB32. Account conservatively for CPU-readable textures.
-            return pixels*(texture is RenderTexture?4:8);
+            // Rendered edit buffers are ARGB32. A CPU-readable texture has a second copy.
+            return pixels*(texture is RenderTexture||!texture.isReadable?4:8);
         }
 
         static long EstimateEditBytes(Edit e)=>EstimateBufferBytes(e.canvas)+EstimateBufferBytes(e.alpha);
@@ -373,8 +373,8 @@ namespace Chromaloom
                 var owner=step.group;
                 int index=owner==null?-1:groups.IndexOf(owner);
                 if(index<0||System.Array.IndexOf(owner.channels,step.channel)<0)return;
-                current=index;g=owner;c=step.channel;g.tab=c.number;
-                Switch(false);frameMode=0;
+                g=owner;c=step.channel;g.tab=c.number;
+                SwitchMaterial(index);frameMode=0;
             }
             if(step.swapLayout!=null)step.swapLayout();
             else{

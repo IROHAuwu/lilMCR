@@ -79,9 +79,10 @@ namespace lilMCR.MenuStudio
         {
             if (avatar == null) return false;
             foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
-                if (AppendsAsset(inst) && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst)) return true;
+                if (AppendsAsset(inst) && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst) && !MSVrcFury.IsEditorOnly(inst.transform, avatar.transform)) return true;
             foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 if (item.Control != null && item.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                    && !MSVrcFury.IsEditorOnly(item.transform, avatar.transform)
                     && item.MenuSource == SubmenuSource.MenuAsset && item.Control.subMenu != null
                     && MSModel.CanRestructure(item.transform, true) && !LoopsBack(item)
                     && !IsFaceEmoMenuAsset(item.Control.subMenu)) return true;
@@ -408,10 +409,38 @@ namespace lilMCR.MenuStudio
             if (slot == null || targetPage == null) return false;
             if (slot.IsVrcFury) return targetPage.Editable || targetPage.isVrcFuryVirtual || targetPage.IsRoot;
             if (slot.IsLilycal) return targetPage.Editable || targetPage.liFolder != null;
+            if (StaysInItsMenu(slot) && (targetPage.childRoot == null || targetPage.childRoot.transform != slot.item.transform.parent)) return false;
             // An accessory placed inside its own menu is a loop: MA would show none of it.
             if (slot.Foreign && targetPage.childRoot != null && targetPage.childRoot.transform.IsChildOf(slot.installer.transform)
                 && (slot.installTarget != null || slot.MoveHandle == null)) return false;
             return targetPage.Editable;
+        }
+
+        static readonly HashSet<string> s_toolNames = new HashSet<string>
+        {
+            MacaronContainer.DepthSourceName, MacaronContainer.PcssLightName, MacaronContainer.LightAdjusterName, MacaronContainer.WorldShadowName,
+            MacaronContainer.ParamCompressorName, MacaronContainer.ColorChangerName, MacaronContainer.SheerHairName, MacaronContainer.IndentName,
+            MacaronContainer.LegacyIndentName, MacaronContainer.BodyStudioName, MacaronContainer.MasterSwitchName, MacaronContainer.LegacyDepthSourceName,
+            MacaronContainer.LegacyLightAdjusterName, MacaronContainer.LegacyWorldShadowName, MacaronContainer.LegacyParamCompressorName,
+            MacaronContainer.LegacyColorChangerName, MacaronContainer.LegacySheerHairName,
+        };
+
+        /// <summary>
+        /// The lilMCR object or one of its tools (also where older versions put them): their clips and their own windows
+        /// find these objects by name and place.
+        /// </summary>
+        internal static bool IsToolObject(Transform t)
+        {
+            var parent = t != null ? t.parent : null;
+            if (parent == null) return false;
+            if (parent.GetComponent<VRCAvatarDescriptor>() != null) return t.name == MacaronContainer.RootName || s_toolNames.Contains(t.name);
+            return parent.name == MacaronContainer.RootName && IsToolObject(parent) && s_toolNames.Contains(t.name);
+        }
+
+        /// <summary>A tool of lilMCR that would be moved as an object: it can change its place in its menu, not the menu.</summary>
+        internal static bool StaysInItsMenu(MSSlot slot)
+        {
+            return slot != null && slot.item != null && slot.MoveHandle == slot.item.transform && IsToolObject(slot.item.transform);
         }
 
         static VRCAvatarDescriptor ResolveAvatar(MSSlot slot, MSPage page)
@@ -517,6 +546,7 @@ namespace lilMCR.MenuStudio
         {
             if (!CanMove(dragged) || !CanMove(target) || page == null || !page.Editable) return null;
             if (!CanDropIntoPage(dragged, page) || !CanDropIntoPage(target, page)) return null;
+            if (StaysInItsMenu(dragged) || StaysInItsMenu(target)) return null;
             var folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
             if (folder == null) return null;
             var sub = new MSPage { childRoot = folder.gameObject, parent = page, title = folder.name };
@@ -525,11 +555,17 @@ namespace lilMCR.MenuStudio
             return folder;
         }
 
-        /// <summary>Submenu onto submenu: every control of the dragged one joins the target, and the dragged folder goes.</summary>
-        public static bool MergeSubmenus(MSSlot dragged, MSSlot target)
+        public static bool CanMergeSubmenus(MSSlot dragged, MSSlot target)
         {
             if (dragged == null || target == null || dragged.submenu == null || target.submenu == null) return false;
             if (!dragged.Editable || dragged.submenu.childRoot == null || !target.submenu.Editable) return false;
+            return !IsToolObject(dragged.item.transform) && !IsToolObject(dragged.submenu.childRoot.transform);
+        }
+
+        /// <summary>Submenu onto submenu: every control of the dragged one joins the target, and the dragged folder goes.</summary>
+        public static bool MergeSubmenus(MSSlot dragged, MSSlot target)
+        {
+            if (!CanMergeSubmenus(dragged, target)) return false;
             var from = dragged.submenu.childRoot.transform;
             var to = target.submenu.childRoot.transform;
             if (from == to || to.IsChildOf(from)) return false;
@@ -1173,27 +1209,68 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
+        /// <summary>
+        /// Gives a control another name. The object is named like its control, unless something refers to the object by its
+        /// name: then only the label, which MA shows instead, is written.
+        /// </summary>
         public static void Rename(ModularAvatarMenuItem item, string label)
         {
             if (item == null) return;
             Undo.RecordObject(item, UndoName);
+            label = label ?? "";
             string plain = PlainName(label);
-            if (label == plain)
+            bool nameObject = CanNameObject(item, plain);
+            if (label != plain || !nameObject) item.label = label.Length > 0 ? label : " ";   // without a label MA shows the object's name
+            else item.label = "";
+            if (nameObject && (label == plain || plain.Length > 0))   // rich text stays in the label; the object keeps a readable name
             {
-                item.label = "";
                 Undo.RecordObject(item.gameObject, UndoName);
-                item.gameObject.name = string.IsNullOrEmpty(plain) ? " " : plain;
-            }
-            else
-            {
-                item.label = label;    // rich text stays in the label; the object keeps a readable name
-                if (!string.IsNullOrEmpty(plain))
-                {
-                    Undo.RecordObject(item.gameObject, UndoName);
-                    item.gameObject.name = plain;
-                }
+                item.gameObject.name = plain.Length > 0 ? plain : " ";
             }
             EditorUtility.SetDirty(item);
+        }
+
+        static bool CanNameObject(ModularAvatarMenuItem item, string name)
+        {
+            var t = item.transform;
+            if (t.name == name) return true;
+            if (MSLilycal.IsProtectedTransform(t)) return false;
+            // Something else than a menu below it: other tools (VRCFury, say) may have a path to it.
+            foreach (var c in item.GetComponentsInChildren<Component>(true))
+            {
+                string space = c != null && !(c is Transform) ? c.GetType().Namespace ?? "" : null;
+                if (space != null && !space.StartsWith("nadena.dev.", StringComparison.Ordinal) && space != "lilMCR.MenuStudio") return false;
+            }
+            for (var p = t; p != null; p = p.parent)
+                // The Light Adjuster keeps another label of its own items (they have a Control.name) but not another object name.
+                if (IsToolObject(p) && (p == t || (item.Control != null && !string.IsNullOrEmpty(item.Control.name)))) return false;
+            if (t.parent != null && name.Length > 0)
+                foreach (Transform other in t.parent)
+                    if (other != t && other.name == name) return false;   // the paths to that object would lead here
+            var avatar = item.GetComponentInParent<VRCAvatarDescriptor>(true);
+            return avatar == null || !IsAnimatedByPath(t, avatar.transform);
+        }
+
+        /// <summary>An animation of the avatar has a path to the object or through it.</summary>
+        static bool IsAnimatedByPath(Transform t, Transform avatar)
+        {
+            var paths = new Dictionary<Transform, string>();
+            foreach (var scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar.gameObject))
+            {
+                if (!t.IsChildOf(scoped.PathRoot) || t == scoped.PathRoot) continue;
+                string path;
+                if (!paths.TryGetValue(scoped.PathRoot, out path)) paths[scoped.PathRoot] = path = AnimationUtility.CalculateTransformPath(t, scoped.PathRoot);
+                bool Leads(EditorCurveBinding b) => b.path == path || b.path.StartsWith(path + "/", StringComparison.Ordinal);
+                if (AnimationUtility.GetCurveBindings(scoped.Clip).Any(Leads) || AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip).Any(Leads)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>The name an object's control has in the menu, without rich text tags.</summary>
+        public static string ShownName(GameObject go)
+        {
+            var item = go.GetComponent<ModularAvatarMenuItem>();
+            return PlainName(item != null && !string.IsNullOrEmpty(item.label) ? item.label : go.name);
         }
 
         public static void SetIcon(ModularAvatarMenuItem item, Texture2D icon)

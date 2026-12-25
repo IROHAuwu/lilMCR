@@ -18,6 +18,95 @@ namespace liltoon_MCR.ColorChanger
             "_BacklightColorTex", "_ReflectionColorTex", "_GlitterColorTex"
         };
 
+        // lilToon reads these textures only while the switch of their feature is on.
+        static readonly Dictionary<string, string> FeatureSwitches = new Dictionary<string, string>
+        {
+            { "_Main2ndTex", "_UseMain2ndTex" }, { "_Main3rdTex", "_UseMain3rdTex" }, { "_MatCapTex", "_UseMatCap" }, { "_MatCap2ndTex", "_UseMatCap2nd" },
+            { "_RimColorTex", "_UseRim" }, { "_EmissionMap", "_UseEmission" }, { "_Emission2ndMap", "_UseEmission2nd" }, { "_BacklightColorTex", "_UseBacklight" },
+            { "_ReflectionColorTex", "_UseReflection" }, { "_GlitterColorTex", "_UseGlitter" },
+            { "_ShadowColorTex", "_UseShadow" }, { "_Shadow2ndColorTex", "_UseShadow" }, { "_Shadow3rdColorTex", "_UseShadow" },
+        };
+
+        // The switch that keeps the material from reading this texture, or null while it is read.
+        // lilToonMulti has its features in shader keywords, and a shader built on lilToon may read the texture for something of its own.
+        public static string OffSwitch(Material m, string prop)
+        {
+            string use;
+            if(!FeatureSwitches.TryGetValue(prop, out use) || !m.HasProperty(use) || m.GetFloat(use) != 0f) return null;
+            string shader = m.shader.name;
+            bool known = shader == "lilToon" || shader.StartsWith("Hidden/lilToon", StringComparison.Ordinal) || shader.StartsWith("_lil/", StringComparison.Ordinal) || IsLilMCR(m);
+            return known && shader.IndexOf("Multi", StringComparison.Ordinal) < 0 ? use : null;
+        }
+
+        // Every feature switch that something on the avatar can turn on: an animation clip that it references in any way, or a
+        // component or asset with the name of the property (VRCFury, Menu Studio and similar tools make their clips later in the build).
+        public static HashSet<string> SwitchedFeatures(GameObject avatar)
+        {
+            var found = new HashSet<string>();
+            var seen = new HashSet<UnityEngine.Object>();
+            var open = new List<UnityEngine.Object>();
+            foreach(var c in avatar.GetComponentsInChildren<MonoBehaviour>(true))
+                if(c != null && seen.Add(c)) AddNamedSwitches(c, found, open);
+            open.Add(avatar);
+            while(open.Count > 0)
+            {
+                UnityEngine.Object[] roots = open.ToArray();
+                open.Clear();
+                foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(roots))
+                {
+                    if(o == null || !seen.Add(o)) continue;
+                    var clip = o as AnimationClip;
+                    if(clip != null) foreach(EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip)) AddSwitchNames(b.propertyName, found);
+                    else if(o is ScriptableObject) AddNamedSwitches(o, found, open);
+                }
+                open.RemoveAll(seen.Contains);
+            }
+            return found;
+        }
+
+        static void AddSwitchNames(string text, HashSet<string> found)
+        {
+            if(string.IsNullOrEmpty(text) || text.IndexOf("_Use", StringComparison.Ordinal) < 0) return;
+            foreach(string use in FeatureSwitches.Values) if(text.IndexOf(use, StringComparison.Ordinal) >= 0) found.Add(use);
+        }
+
+        // Reads the serialized data only, so it depends on no version of any tool. Clips and controllers are added to motions.
+        static void AddNamedSwitches(UnityEngine.Object o, HashSet<string> found, List<UnityEngine.Object> motions)
+        {
+            using(var so = new SerializedObject(o))
+            {
+                // [SerializeReference] data can point back at itself.
+                var seenReferences = new HashSet<long>();
+                SerializedProperty p = so.GetIterator();
+                bool enter = true;
+                while(p.Next(enter))
+                {
+                    enter = false;
+                    switch(p.propertyType)
+                    {
+                        case SerializedPropertyType.Generic:
+                            enter = !p.isArray || p.arraySize > 0 && MayHoldNames(p.GetArrayElementAtIndex(0).propertyType);
+                            break;
+                        case SerializedPropertyType.ManagedReference:
+                            enter = seenReferences.Add(p.managedReferenceId);
+                            break;
+                        case SerializedPropertyType.String:
+                            AddSwitchNames(p.stringValue, found);
+                            break;
+                        case SerializedPropertyType.ObjectReference:
+                            UnityEngine.Object value = p.objectReferenceValue;
+                            if(value is RuntimeAnimatorController || value is Motion) motions.Add(value);
+                            break;
+                    }
+                }
+            }
+        }
+
+        static bool MayHoldNames(SerializedPropertyType type)
+        {
+            return type == SerializedPropertyType.Generic || type == SerializedPropertyType.ManagedReference || type == SerializedPropertyType.String || type == SerializedPropertyType.ObjectReference;
+        }
+
         // Light effects: a grey or white texture here is light, so it is left alone (see IsNeutralTexture).
         static readonly string[] LightTextures = { "_MatCapTex", "_MatCap2ndTex", "_RimColorTex", "_ReflectionColorTex", "_GlitterColorTex", "_BacklightColorTex" };
 

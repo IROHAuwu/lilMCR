@@ -322,14 +322,18 @@ namespace liltoon_MCR.ColorChanger
         {
             if(session == null || !analyzed || working == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             if(!PreviewOn) { CCPreview.Stop(); return; }
+            CCSession.Result shown = CCPreview.Current;
+            int textures = shown != null ? shown.textures.Count : 0;
             try
             {
-                CCSession.Result r = session.Generate(working);
+                CCSession.Result r = session.Generate(working, shown, false);
                 CCPreview.Show(session.slots.Select(s => s.renderer), r);
                 error = null;
             }
             catch(Exception e)
             {
+                // The preview that is shown has lost textures to the failed one.
+                if(shown != null && shown.textures.Count != textures) CCPreview.Stop();
                 error = e.Message;
                 Debug.LogException(e);
             }
@@ -1094,6 +1098,8 @@ namespace liltoon_MCR.ColorChanger
             if(working != null) Undo.RecordObject(working, "lilMCR Color Changer");
             var rules = (working.materialRules ?? new CCMaterialRule[0]).Where(r => r != null && r.key != m.key).ToList();
             if(c != m.auto) rules.Add(new CCMaterialRule { key = m.key, displayName = m.material.name, category = c });
+            // The automatic category needs a rule while one of another material reaches this one. It has no name, so it reaches no further.
+            else if(CCSession.InheritsRule(m.material, rules)) rules.Add(new CCMaterialRule { key = m.key, category = c });
             working.materialRules = rules.ToArray();
             m.category = c;
         }
@@ -2251,7 +2257,7 @@ namespace liltoon_MCR.ColorChanger
                 EditorUtility.DisplayProgressBar("lilMCR Color Changer", T("烘焙中…"), 0.5f);
                 CCPreview.Stop();
                 string folder;
-                using(CCSession.Result r = session.Generate(working))
+                using(CCSession.Result r = session.Generate(working, null, true))
                 {
                     folder = CCOutput.Export(session, r, target.name);
                 }
@@ -2293,8 +2299,7 @@ namespace liltoon_MCR.ColorChanger
             try
             {
                 EditorUtility.DisplayProgressBar("lilMCR Color Changer", T("輸出中…"), 0.5f);
-                var masks = session.MakeMasks(working.outfit);
-                CCOutput.ExportMasks(masks, folder);
+                CCOutput.ExportMasks(session, working.outfit, folder);
                 EditorUtility.RevealInFinder(folder);
             }
             finally

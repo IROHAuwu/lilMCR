@@ -226,7 +226,8 @@ namespace lilMCR.MenuStudio
         /// <summary>The parameters the avatar's MA Merge Motions (Blend Tree) blend by.</summary>
         public static void AddMergeMotionParameters(GameObject avatar, HashSet<string> names)
         {
-            foreach (var m in MacaronCore.MergeMotions(avatar)) AddBlendParameters(MacaronCore.ReadMergeMotion(m), names);
+            foreach (var m in MacaronCore.MergeMotions(avatar))
+                if (!MSVrcFury.IsEditorOnly(m.transform, avatar.transform)) AddBlendParameters(MacaronCore.ReadMergeMotion(m), names);
         }
 
         static void AddBlendParameters(Motion m, HashSet<string> names)

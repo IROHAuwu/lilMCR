@@ -27,7 +27,7 @@ namespace Chromaloom
             public readonly List<int> slots=new List<int>();
             public readonly HashSet<int> activeSlots=new HashSet<int>();
             public Channel[] channels;
-            public int tab;
+            public int tab,leftAt;
             public bool dirty,psdPreview;
             public void Init(Material m){
                 original=source=m;psdPreview=false;
@@ -322,17 +322,38 @@ namespace Chromaloom
                 return Read(cs[0].Output,bake);
             }finally{DestroyImmediate(bake);}
         }
-        static Texture2D Export(Texture2D tex,string path,Texture2D src){
-            try{File.WriteAllBytes(path,tex.EncodeToPNG());}finally{DestroyImmediate(tex);}
+        static readonly string[] ImportPlatforms={"Standalone","Android","iPhone"};
+        static bool HasAlpha(Texture2D tex){
+            foreach(var p in tex.GetPixels32())if(p.a<255)return true;
+            return false;
+        }
+        // The size and format of one platform only. A format that cannot hold the edited picture is left to Unity.
+        static void CopyPlatformSettings(TextureImporter from,TextureImporter to,bool alpha){
+            foreach(var platform in ImportPlatforms){
+                var s=from.GetPlatformTextureSettings(platform);
+                if(!s.overridden)continue;
+                string f=s.format.ToString();
+                bool astc=f.StartsWith("ASTC"),color=astc||s.format==TextureImporterFormat.Automatic||f.Contains("RGB")||f.StartsWith("DXT")||f=="BC7"||f=="BC6H";
+                bool opaque=!astc&&(f.StartsWith("DXT1")||f=="BC6H"||f.Contains("RGB")&&!f.Contains("RGBA")&&!f.Contains("ARGB"));
+                if(!color||alpha&&opaque)s.format=TextureImporterFormat.Automatic;
+                to.SetPlatformTextureSettings(s);
+            }
+        }
+        // fillTransparent: transparent pixels have no color of their own (a PSD composite), so Unity takes it from their neighbors.
+        static Texture2D Export(Texture2D tex,string path,Texture2D src,bool fillTransparent){
+            var srcImp=AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(src)) as TextureImporter;
+            bool overridden=srcImp&&ImportPlatforms.Any(p=>srcImp.GetPlatformTextureSettings(p).overridden),alpha;
+            try{alpha=overridden&&HasAlpha(tex);File.WriteAllBytes(path,tex.EncodeToPNG());}finally{DestroyImmediate(tex);}
             AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
             var imp=AssetImporter.GetAtPath(path) as TextureImporter;
             if(!imp)throw new IOException(L("PNG 匯入失敗","PNGをインポートできませんでした。"));
-            var srcImp=AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(src)) as TextureImporter;
             imp.sRGBTexture=true;imp.mipmapEnabled=src.mipmapCount>1;imp.streamingMipmaps=imp.mipmapEnabled;
             imp.textureCompression=srcImp?srcImp.textureCompression:TextureImporterCompression.CompressedHQ;
             imp.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(src.width,src.height)),32,16384);
             imp.filterMode=src.filterMode;imp.wrapModeU=src.wrapModeU;imp.wrapModeV=src.wrapModeV;imp.anisoLevel=src.anisoLevel;
             if(srcImp)imp.alphaIsTransparency=srcImp.alphaIsTransparency;
+            if(fillTransparent)imp.alphaIsTransparency=true;
+            if(overridden)CopyPlatformSettings(srcImp,imp,alpha);
             imp.npotScale=TextureImporterNPOTScale.None;imp.alphaSource=TextureImporterAlphaSource.FromInput;
             imp.SaveAndReimport();
             var output=AssetDatabase.LoadAssetAtPath<Texture2D>(path);
@@ -362,7 +383,7 @@ namespace Chromaloom
             bool committed=false;
             try{
                 if(merge){
-                    var image=Export(Merge(copy,g.channels),dir+"/Main.png",g.channels[0].input);
+                    var image=Export(Merge(copy,g.channels),dir+"/Main.png",g.channels[0].input,false);
                     foreach(var c in g.channels){
                         if(!copy.HasProperty(c.tex))continue;
                         copy.SetTexture(c.tex,c.number==0?image:null);
@@ -374,7 +395,8 @@ namespace Chromaloom
                 }else{
                     foreach(var c in g.channels){
                         c.Set(copy);
-                        if(c.input)copy.SetTexture(c.tex,Export(Read(c.Output),dir+"/Main"+(c.number+1)+".png",c.input));
+                        // Without a result the picture is unchanged: the material keeps the original texture.
+                        if(c.input&&c.result)copy.SetTexture(c.tex,Export(Read(c.Output),dir+"/Main"+(c.number+1)+".png",c.input,c.psd!=null&&c.psd.HasPreview));
                     }
                 }
                 if(liltoon_MCR.MacaronCore.IsMacaronMaterial(copy)){
@@ -390,7 +412,16 @@ namespace Chromaloom
                         // The default import limits the draft to 2048; a reopened draft must keep the working size.
                         if(AssetImporter.GetAtPath(psdPath) is TextureImporter psdImport){
                             psdImport.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(c.input.width,c.input.height)),32,16384);
-                            if(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(c.input)) is TextureImporter inputImport)psdImport.npotScale=inputImport.npotScale;
+                            if(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(c.input)) is TextureImporter inputImport){
+                                // The next save takes the settings of its textures from here.
+                                psdImport.npotScale=inputImport.npotScale;psdImport.textureCompression=inputImport.textureCompression;
+                                psdImport.alphaIsTransparency=inputImport.alphaIsTransparency;
+                                foreach(var platform in ImportPlatforms){
+                                    var s=inputImport.GetPlatformTextureSettings(platform);
+                                    if(s.overridden)psdImport.SetPlatformTextureSettings(s);
+                                }
+                            }
+                            psdImport.anisoLevel=c.input.anisoLevel;
                             psdImport.wrapModeU=c.input.wrapModeU;psdImport.wrapModeV=c.input.wrapModeV;psdImport.filterMode=c.input.filterMode;
                             psdImport.mipmapEnabled=c.input.mipmapCount>1;psdImport.SaveAndReimport();
                         }

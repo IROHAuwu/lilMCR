@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf;
 using UnityEditor.Animations;
@@ -31,6 +32,12 @@ namespace lilMCR.MenuStudio
         /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
         public readonly List<KeyValuePair<string, int>> parameters = new List<KeyValuePair<string, int>>();
 
+        /// <summary>The avatar's components without those below an EditorOnly object, which the build deletes.</summary>
+        static IEnumerable<T> Uploaded<T>(VRCAvatarDescriptor avatar) where T : Component
+        {
+            return avatar.GetComponentsInChildren<T>(true).Where(c => c != null && !MSVrcFury.IsEditorOnly(c.transform, avatar.transform));
+        }
+
         public static MSDoctor Analyze(VRCAvatarDescriptor avatar, MSModel model, bool fullCheck = true)
         {
             var d = new MSDoctor();
@@ -39,7 +46,7 @@ namespace lilMCR.MenuStudio
             if (d.bitsUsed > BitBudget)
             {
                 bool hasCompressor = false;
-                foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
+                foreach (var comp in Uploaded<Component>(avatar))
                 {
                     if (comp != null && comp.GetType().Name == "MacaronParamCompressor"
                         && comp.gameObject.activeInHierarchy && (!(comp is Behaviour b) || b.enabled))
@@ -85,7 +92,7 @@ namespace lilMCR.MenuStudio
         {
             var seen = new Dictionary<string, int>();
             var localOnlyPress = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var cy in avatar.GetComponentsInChildren<MacaronMenuCycle>(true))
+            foreach (var cy in Uploaded<MacaronMenuCycle>(avatar))
             {
                 if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter)
                     && cy.stateNames != null && cy.stateNames.Count >= 2)
@@ -95,7 +102,7 @@ namespace lilMCR.MenuStudio
                         seen[cy.parameter] = 8;
                 }
             }
-            foreach (var sn in avatar.GetComponentsInChildren<MacaronMenuSnapshot>(true))
+            foreach (var sn in Uploaded<MacaronMenuSnapshot>(avatar))
             {
                 if (sn != null && sn.enabled && sn.gameObject.activeInHierarchy && !string.IsNullOrEmpty(sn.pressParameter)
                     && sn.values != null && sn.values.Count > 0)
@@ -190,7 +197,7 @@ namespace lilMCR.MenuStudio
             MSLilycal.CollectBoundMAItems(avatar, liBoundItems);
 
             // A control also works when it only changes a parameter another item reacts to ("None" of an exclusive group).
-            var items = avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true);
+            var items = Uploaded<ModularAvatarMenuItem>(avatar).ToList();
             var reactives = new HashSet<ModularAvatarMenuItem>();
             var driven = new HashSet<ModularAvatarMenuItem>();
             foreach (var item in items)
@@ -206,7 +213,7 @@ namespace lilMCR.MenuStudio
                 if (ours && item.Control.subParameters != null)
                     foreach (var p in item.Control.subParameters) if (p != null) animatorParams.Add(p.name ?? "");
             }
-            foreach (var cycle in avatar.GetComponentsInChildren<MacaronMenuCycle>(true)) animatorParams.Add(cycle.parameter ?? "");
+            foreach (var cycle in Uploaded<MacaronMenuCycle>(avatar)) animatorParams.Add(cycle.parameter ?? "");
             animatorParams.Remove("");
 
             foreach (var item in items)
@@ -237,23 +244,23 @@ namespace lilMCR.MenuStudio
                 }
             }
 
-            foreach (var toggle in avatar.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+            foreach (var toggle in Uploaded<ModularAvatarObjectToggle>(avatar))
             {
                 if (toggle.Objects == null) continue;
                 foreach (var o in toggle.Objects)
                     if (o.Object == null || o.Object.Get(toggle) == null)
                         issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」的開關目標已不存在。", toggle.name), context = toggle });
             }
-            foreach (var shape in avatar.GetComponentsInChildren<ModularAvatarShapeChanger>(true))
+            foreach (var shape in Uploaded<ModularAvatarShapeChanger>(avatar))
             {
                 if (shape.Shapes == null) continue;
                 foreach (var s in shape.Shapes)
                     if (s == null || s.Object == null || s.Object.Get(shape) == null)
                         issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」的形態鍵目標已不存在。", shape.name), context = shape });
             }
-            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuRadial>(true)) CheckDrives(r.drives, r);
-            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuPuppet>(true)) CheckDrives(r.drives, r);
-            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuCycle>(true)) CheckDrives(r.drives, r);
+            foreach (var r in Uploaded<MacaronMenuRadial>(avatar)) CheckDrives(r.drives, r);
+            foreach (var r in Uploaded<MacaronMenuPuppet>(avatar)) CheckDrives(r.drives, r);
+            foreach (var r in Uploaded<MacaronMenuCycle>(avatar)) CheckDrives(r.drives, r);
 
             if (model != null)
             {
@@ -274,7 +281,7 @@ namespace lilMCR.MenuStudio
             var controllers = new List<RuntimeAnimatorController>();
             if (avatar.baseAnimationLayers != null) foreach (var l in avatar.baseAnimationLayers) if (l.animatorController != null) controllers.Add(l.animatorController);
             if (avatar.specialAnimationLayers != null) foreach (var l in avatar.specialAnimationLayers) if (l.animatorController != null) controllers.Add(l.animatorController);
-            foreach (var m in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true)) if (m.animator != null) controllers.Add(m.animator);
+            foreach (var m in Uploaded<ModularAvatarMergeAnimator>(avatar)) if (m.animator != null) controllers.Add(m.animator);
             foreach (var rc in controllers)
             {
                 var ac = rc as AnimatorController;

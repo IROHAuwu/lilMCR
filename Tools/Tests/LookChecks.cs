@@ -255,6 +255,29 @@ public static class LookChecks
         Require(!plain.SequenceEqual(corrected), "the keyword changes nothing");
     }
 
+    // Vertex outputs of a D3D11 shader (OSGN chunk: count, 8, then 24 bytes each with name offset and semantic index first).
+    static List<string> VertexOutputs(byte[] dxbc)
+    {
+        int at = Encoding.ASCII.GetString(dxbc).IndexOf("OSGN", StringComparison.Ordinal);
+        Require(at >= 0, "no output signature");
+        int data = at + 8;
+        return Enumerable.Range(0, BitConverter.ToInt32(dxbc, data)).Select(i =>
+        {
+            int name = data + BitConverter.ToInt32(dxbc, data + 8 + i * 24);
+            return Encoding.ASCII.GetString(dxbc, name, Array.IndexOf(dxbc, (byte)0, name) - name) + BitConverter.ToInt32(dxbc, data + 12 + i * 24);
+        }).ToList();
+    }
+
+    // Opaque materials have no alpha in the shadow maps, so the world position (TEXCOORD4) must not be interpolated there.
+    static void OpaqueShadowPassHasNoPosition()
+    {
+        foreach (string press in new[] { "", " _MCR_INDENT_ON" })
+        {
+            List<string> outputs = VertexOutputs(Compile(Pass(Main, "SHADOW_CASTER"), UnityEditor.Rendering.ShaderType.Vertex, "SHADOWS_DEPTH" + press).ShaderData);
+            Require(outputs.Contains("TEXCOORD1") && !outputs.Contains("TEXCOORD4"), "shadow pass" + press + " writes " + string.Join(" ", outputs));
+        }
+    }
+
     // An avatar with a PCSS light: "Worn" is on the renderer, "Clipped" comes with a clip, "Set" with an MA Material Setter.
     static void WithPcssAvatar(Action<GameObject, Material[]> check)
     {
@@ -1037,7 +1060,7 @@ public static class LookChecks
         AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
         try
         {
-            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection,
+            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
                 PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy,
                 BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
             {

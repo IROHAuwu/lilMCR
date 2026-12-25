@@ -199,6 +199,7 @@ namespace liltoon_MCR.ColorChanger
         {
             Dispose(!hairAsOutfit);
             outfitSize = -1f;
+            switchedFeatures = null;
             root = target;
             avatarTarget = CCMaterials.IsAvatarRoot(target);
             frame = CCAvatarFrame.Find(target);
@@ -321,6 +322,14 @@ namespace liltoon_MCR.ColorChanger
                 hairColors.Analyze(target, settings, true);
                 if(!hairColors.HasOutfit) { hairColors.Dispose(false); hairColors = null; }
             }
+        }
+
+        // True when a rule of another material (same name, or the material this one was converted from) sets the category.
+        internal static bool InheritsRule(Material m, List<CCMaterialRule> rules)
+        {
+            Material src = ConverterSource(m);
+            string sourceKey = src != null ? CCMaterials.Key(src) : null, name = BaseName(m.name);
+            return rules.Any(r => !string.IsNullOrEmpty(r.key) && (r.key == sourceKey || !string.IsNullOrEmpty(r.displayName) && BaseName(r.displayName) == name));
         }
 
         static string BaseName(string n)
@@ -2066,6 +2075,18 @@ namespace liltoon_MCR.ColorChanger
             public readonly List<RenderTexture> textures = new List<RenderTexture>();
             public readonly HashSet<Material> shifted = new HashSet<Material>();
             public readonly List<SlotMaterial> perSlot = new List<SlotMaterial>();
+            // The picture each texture was made from, where it is one.
+            public readonly Dictionary<RenderTexture, Texture2D> sources = new Dictionary<RenderTexture, Texture2D>();
+            // A result that is no longer needed: its textures are written again instead of new ones.
+            internal Result spare;
+            // What the avatar can switch on, or null: also the textures of features that are off are recolored.
+            internal Func<HashSet<string>> switched;
+
+            internal bool Unused(Material m, string prop)
+            {
+                string use = switched != null ? CCMaterials.OffSwitch(m, prop) : null;
+                return use != null && !switched().Contains(use);
+            }
 
             public void Dispose()
             {
@@ -2073,7 +2094,7 @@ namespace liltoon_MCR.ColorChanger
                 foreach(var m in materials.Values) if(m != null && !EditorUtility.IsPersistent(m)) UnityEngine.Object.DestroyImmediate(m);
                 foreach(var p in perSlot) if(p != null && p.material != null && !EditorUtility.IsPersistent(p.material)) UnityEngine.Object.DestroyImmediate(p.material);
                 foreach(var t in textures) CCGpu.Release(t);
-                materials.Clear(); textures.Clear(); perSlot.Clear();
+                materials.Clear(); textures.Clear(); perSlot.Clear(); sources.Clear();
             }
         }
 
@@ -2084,9 +2105,13 @@ namespace liltoon_MCR.ColorChanger
 
         static Vector4 Lab4(Vector3 lab, float w = 0f) { return new Vector4(lab.x, lab.y, lab.z, w); }
 
-        public Result Generate(MacaronColorChanger s)
+        public Result Generate(MacaronColorChanger s) { return Generate(s, null, false); }
+
+        // spare: a result to take the textures from; it loses those that are used.
+        // everything: also recolor the textures of features that are off (for files that stay in the project).
+        public Result Generate(MacaronColorChanger s, Result spare, bool everything)
         {
-            var r = new Result();
+            var r = new Result { spare = spare, switched = everything ? null : (Func<HashSet<string>>)SwitchedFeatures };
             try
             {
                 if(s.outfit.enabled && s.outfit.customized && HasOutfit)
@@ -2119,6 +2144,41 @@ namespace liltoon_MCR.ColorChanger
             {
                 r.Dispose();
                 throw;
+            }
+            finally
+            {
+                r.spare = null;
+                r.switched = null;
+            }
+        }
+
+        HashSet<string> switchedFeatures;
+
+        HashSet<string> SwitchedFeatures()
+        {
+            if(switchedFeatures != null || root == null) return switchedFeatures ?? new HashSet<string>();
+            Transform avatar = null;
+            for(Transform t = root.transform; t != null; t = t.parent) if(CCMaterials.IsAvatarRoot(t.gameObject)) avatar = t;
+            return switchedFeatures = CCMaterials.SwitchedFeatures((avatar != null ? avatar : root.transform.root).gameObject);
+        }
+
+        // Textures of features that are off keep the original, or take a texture that was made of it for another material: one file less.
+        sealed class UnusedTextures
+        {
+            readonly List<(Material material, string prop, Texture texture)> list = new List<(Material, string, Texture)>();
+
+            public void Add(Material m, string prop, Texture texture) { list.Add((m, prop, texture)); }
+
+            public void Share(params Dictionary<Texture, RenderTexture>[] made)
+            {
+                foreach(var u in list)
+                    foreach(var d in made)
+                    {
+                        RenderTexture rt;
+                        if(!d.TryGetValue(u.texture, out rt)) continue;
+                        u.material.SetTexture(u.prop, rt);
+                        break;
+                    }
             }
         }
 
@@ -2403,13 +2463,21 @@ namespace liltoon_MCR.ColorChanger
         RenderTexture NewOutput(Texture like, Result r)
         {
             Vector2Int size = CCGpu.OutputSize(like);
-            RenderTexture rt = CCGpu.NewColorRT(size.x, size.y);
+            RenderTexture rt = null;
+            List<RenderTexture> spare = r.spare != null ? r.spare.textures : null;
+            for(int i = 0; spare != null && rt == null && i < spare.Count; i++)
+                if(spare[i] != null && spare[i].IsCreated() && spare[i].width == size.x && spare[i].height == size.y) { rt = spare[i]; spare.RemoveAt(i); }
+            if(rt == null) rt = CCGpu.NewColorRT(size.x, size.y);
             rt.wrapModeU = like.wrapModeU;
             rt.wrapModeV = like.wrapModeV;
             rt.wrapModeW = like.wrapModeW;
             rt.filterMode = like.filterMode;
             rt.name = like.name + " (lilMCR Color)";
             r.textures.Add(rt);
+            var source = like as Texture2D;
+            var made = like as RenderTexture;
+            if(made != null) r.sources.TryGetValue(made, out source);
+            r.sources[rt] = source;
             return rt;
         }
 
@@ -2546,6 +2614,7 @@ namespace liltoon_MCR.ColorChanger
                 };
                 RenderTexture main = keyed(j.source, true);
                 var own = new Dictionary<Texture, RenderTexture>();
+                var unused = new UnusedTextures();
                 foreach(var slot in j.slots)
                 {
                     Material src = slot.material;
@@ -2555,13 +2624,17 @@ namespace liltoon_MCR.ColorChanger
                     {
                         if(CCMaterials.IsShadowLut(src, prop)) continue;
                         Texture tex = src.HasProperty(prop) ? src.GetTexture(prop) : null;
-                        if(tex != null) m.SetTexture(prop, tex == j.source ? main : keyed(tex, false));
+                        if(tex == null) continue;
+                        if(tex != j.source && r.Unused(src, prop)) { unused.Add(m, prop, tex); continue; }
+                        m.SetTexture(prop, tex == j.source ? main : keyed(tex, false));
                     }
                     // Other color textures have their own layout: each pixel is keyed by its own color.
                     foreach(string prop in CCMaterials.SelfKeyedTextures)
                     {
                         Texture tex = src.HasProperty(prop) ? src.GetTexture(prop) : null;
-                        if(tex == null || CCMaterials.KeepLightTexture(prop, tex)) continue;
+                        if(tex == null) continue;
+                        if(tex != j.source && r.Unused(src, prop)) { unused.Add(m, prop, tex); continue; }
+                        if(CCMaterials.KeepLightTexture(prop, tex)) continue;
                         if(tex == j.source) { m.SetTexture(prop, main); continue; }
                         RenderTexture rt;
                         if(!own.TryGetValue(tex, out rt))
@@ -2579,18 +2652,21 @@ namespace liltoon_MCR.ColorChanger
                     }
                     if(o.linkColorProperties && r.shifted.Add(m)) CCMaterials.RecolorProperties(m, lab => TransferFor(j, lab));
                 }
+                unused.Share(outputs, own);
             }
         }
 
         // One transfer applied to every texture of a material that is not laid out like the main texture.
-        void ApplyTransferTo(Material src, Material m, Texture mainSrc, RenderTexture main, CCXfer change, Dictionary<Texture, RenderTexture> cache, Result r)
+        void ApplyTransferTo(Material src, Material m, Texture mainSrc, RenderTexture main, CCXfer change, Dictionary<Texture, RenderTexture> cache, UnusedTextures unused, Result r)
         {
             if(change.IsIdentity) return;
             Material pass = CCGpu.Mat;
             foreach(string prop in CCMaterials.SelfKeyedTextures)
             {
                 Texture t = src.HasProperty(prop) ? src.GetTexture(prop) : null;
-                if(t == null || CCMaterials.KeepLightTexture(prop, t)) continue;
+                if(t == null) continue;
+                if((t != mainSrc || main == null) && r.Unused(src, prop)) { unused.Add(m, prop, t); continue; }
+                if(CCMaterials.KeepLightTexture(prop, t)) continue;
                 if(t == mainSrc && main != null) { m.SetTexture(prop, main); continue; }
                 RenderTexture o;
                 if(!cache.TryGetValue(t, out o))
@@ -2678,6 +2754,7 @@ namespace liltoon_MCR.ColorChanger
             var earCache = earMode == 0 ? hairCache : new Dictionary<Texture, RenderTexture>();
             var laidOut = new Dictionary<Texture, RenderTexture>();
             var outlines = new Dictionary<Texture, RenderTexture>();
+            var unused = new UnusedTextures();
             foreach(var slot in j.slots)
             {
                 Material src = slot.material;
@@ -2693,6 +2770,7 @@ namespace liltoon_MCR.ColorChanger
                     Texture t = src.GetTexture(prop);
                     if(t == null) continue;
                     if(t == j.source && !(prop == "_OutlineTex" && inner)) { m.SetTexture(prop, main); continue; }
+                    if(r.Unused(src, prop)) { unused.Add(m, prop, t); continue; }
                     bool outline = prop == "_OutlineTex";
                     RenderTexture o;
                     bool flat = outline && inner;
@@ -2708,9 +2786,10 @@ namespace liltoon_MCR.ColorChanger
                     if(!outline) cache[t] = o;
                     m.SetTexture(prop, o);
                 }
-                ApplyTransferTo(src, m, j.source, main, change, cache, r);
+                ApplyTransferTo(src, m, j.source, main, change, cache, unused, r);
                 if(r.shifted.Add(m)) CCMaterials.RecolorProperties(m, change);
             }
+            unused.Share(hairCache, earCache, laidOut, outlines);
         }
 
         void GenerateEye(CCTexJob j, CCEyeSettings e, Result r)
@@ -2814,9 +2893,9 @@ namespace liltoon_MCR.ColorChanger
 
         // Mask export. Each mask is computed with the same space and blending as the recolor itself, so a
         // mask lines up exactly with what changed. Files: <texture>__color01_<hex>.png and <texture>__slot_<name>.png.
-        public List<KeyValuePair<string, Texture2D>> MakeMasks(CCOutfitSettings o)
+        // Each mask goes to write as soon as it is made and is destroyed afterwards.
+        public void MakeMasks(CCOutfitSettings o, Action<string, Texture2D> write)
         {
-            var list = new List<KeyValuePair<string, Texture2D>>();
             AssignRoles(o);
             Material pass = CCGpu.Mat;
             var slotFiles = new[] { new KeyValuePair<string, CCRole>("base", CCRole.Base), new KeyValuePair<string, CCRole>("pair", CCRole.Pair),
@@ -2846,10 +2925,18 @@ namespace liltoon_MCR.ColorChanger
                     pass.SetFloat("_HasAnchors", j.anchorRT != null ? 1f : 0f);
                     pass.SetVector("_Tint", LinearTint(j.tint));
                     RenderTexture rt = CCGpu.NewMaskRT(size.x, size.y);
-                    Graphics.Blit(j.Src, rt, pass, CCGpu.PassMask);
-                    Texture2D t = CCGpu.ReadBack(rt, true);
-                    CCGpu.Release(rt);
-                    list.Add(new KeyValuePair<string, Texture2D>(baseName + "__" + name + ".png", t));
+                    Texture2D t = null;
+                    try
+                    {
+                        Graphics.Blit(j.Src, rt, pass, CCGpu.PassMask);
+                        t = CCGpu.ReadBack(rt, true);
+                        write(baseName + "__" + name + ".png", t);
+                    }
+                    finally
+                    {
+                        CCGpu.Release(rt);
+                        if(t != null) UnityEngine.Object.DestroyImmediate(t);
+                    }
                 };
                 for(int fi = 0; fi < families.Count; fi++)
                 {
@@ -2864,7 +2951,6 @@ namespace liltoon_MCR.ColorChanger
                 one("slot_neutral", g => g.family != null && g.family.neutral && !g.family.dyed && g.family.role == CCRole.Auto && !g.family.change.IsIdentity);
                 one("unchanged", g => g.family != null && g.family.change.IsIdentity);
             }
-            return list;
         }
 
         public static string SafeFileName(string s)

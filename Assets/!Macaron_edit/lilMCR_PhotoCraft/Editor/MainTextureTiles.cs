@@ -70,8 +70,10 @@ namespace Chromaloom
             if(tex==c.input)return;
             var replacement=new Channel{input=tex,enabled=tex?true:c.number==0,number=c.number};
             replacement.Index();
+            c.psd?.Unload();
             var alternate=new TextureContent(c);var alternateSelection=TakeSelectionSessionState();
             if(!RememberLayout(c,()=>{
+                c.psd?.Unload();
                 var current=new TextureContent(c);var currentSelection=TakeSelectionSessionState();
                 alternate.Apply(c);alternate=current;
                 g.tab=c.number;Switch(false);frameMode=0;alternateSelection();alternateSelection=currentSelection;

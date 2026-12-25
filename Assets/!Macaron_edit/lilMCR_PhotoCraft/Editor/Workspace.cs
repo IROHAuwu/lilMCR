@@ -139,6 +139,17 @@ namespace Chromaloom
             }finally{GL.sRGBWrite=gamma;RenderTexture.active=old;}
         }
         void Switch(bool clearHistory=true){EndLayerTransform(true);ReleaseLiquify();showOriginalLayerTone=false;showPsdMainColor=false;showPsdChannelGrade=false;brushEyedropper=false;focus=null;message=null;ResetSelectionShape();ResetView();if(clearHistory)ClearUndo();ReleaseCanvas();filter="";showPsdSearch=false;scroll=layerScroll=Vector2.zero;}
+        // PSD layers of materials that are not shown stay loaded up to this amount, so that going back and forth is quick.
+        const long HiddenPsdBudget=512L*1024*1024;
+        int materialSwitches;
+        void SwitchMaterial(int index)
+        {
+            if(current>=0&&current<groups.Count)groups[current].leftAt=++materialSwitches;
+            current=index;Switch(false);
+            long bytes=0;
+            foreach(var g in groups.Where(x=>x!=groups[index]&&!x.dirty).OrderByDescending(x=>x.leftAt))
+                foreach(var c in g.channels)if(c.psd!=null&&(bytes+=c.psd.LoadedBytes())>HiddenPsdBudget)c.psd.Unload();
+        }
         void ShowChannelProperties(Channel c)
         {
             FlushPropertyAdjustment();
@@ -241,7 +252,7 @@ namespace Chromaloom
                 }
                 var names=GroupLabels();
                 int index=EditorGUI.Popup(R(right+10,y,panel-20,20),current,names);
-                if(index>=0&&index!=current){current=index;Switch(false);}
+                if(index>=0&&index!=current)SwitchMaterial(index);
                 var g=groups[current];
                 if(!g.source||!Matches(g)){Label(R(right+10,y+25,panel-20,30),L("目標已變更，請重讀","対象が変わりました。再読み込みしてください。"),dim);return;}
                 y+=24;

@@ -471,7 +471,7 @@ namespace lilMCR.MenuStudio
                 string p = MSEdit.ParamOf(item);
                 if (string.IsNullOrEmpty(p))
                 {
-                    if (HasReaction(item)) rows.Add(new SnapRow { label = MSEdit.PlainName(item.gameObject.name), autoItem = item, check = true });
+                    if (HasReaction(item)) rows.Add(new SnapRow { label = MSEdit.ShownName(item.gameObject), autoItem = item, check = true });
                     continue;
                 }
                 List<ModularAvatarMenuItem> l;
@@ -481,20 +481,20 @@ namespace lilMCR.MenuStudio
             foreach (var p in order)
             {
                 var l = byParam[p];
-                if (l.Count == 1) { rows.Add(new SnapRow { label = MSEdit.PlainName(l[0].gameObject.name), param = p, group = l, check = true }); continue; }
+                if (l.Count == 1) { rows.Add(new SnapRow { label = MSEdit.ShownName(l[0].gameObject), param = p, group = l, check = true }); continue; }
                 var names = new List<string> { MSText.T("全部關閉") };
                 var vals = new List<float> { 0 };
-                foreach (var it in l) { names.Add(MSEdit.PlainName(it.gameObject.name)); vals.Add(it.Control.value); }
+                foreach (var it in l) { names.Add(MSEdit.ShownName(it.gameObject)); vals.Add(it.Control.value); }
                 rows.Add(new SnapRow { label = string.Join(" / ", names.GetRange(1, names.Count - 1).ToArray()), param = p, group = l, options = names.ToArray(), values = vals.ToArray() });
             }
             foreach (var r in avatarRoot.GetComponentsInChildren<MacaronMenuRadial>(true))
-                if (!string.IsNullOrEmpty(r.parameter)) rows.Add(new SnapRow { label = MSEdit.PlainName(r.gameObject.name), param = r.parameter, slider = true });
+                if (!string.IsNullOrEmpty(r.parameter)) rows.Add(new SnapRow { label = MSEdit.ShownName(r.gameObject), param = r.parameter, slider = true });
             foreach (var c in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
             {
                 if (string.IsNullOrEmpty(c.parameter)) continue;
                 var vals = new float[c.stateNames.Count];
                 for (int i = 0; i < vals.Length; i++) vals[i] = i;
-                rows.Add(new SnapRow { label = MSEdit.PlainName(c.gameObject.name), param = c.parameter, options = c.stateNames.ToArray(), values = vals });
+                rows.Add(new SnapRow { label = MSEdit.ShownName(c.gameObject), param = c.parameter, options = c.stateNames.ToArray(), values = vals });
             }
             return rows;
         }
@@ -704,7 +704,7 @@ namespace lilMCR.MenuStudio
     [CustomEditor(typeof(MacaronMenuRadial))]
     internal sealed class MacaronMenuRadialEditor : Editor
     {
-        float t;
+        float t = -1f;   // not turned yet: the dial starts at the default
         public override void OnInspectorGUI()
         {
             MacaronGUI.Banner("lilMCR Menu Studio · Radial", MSText.T("0～100% 無段控制"));

@@ -435,6 +435,9 @@ namespace lilMCR.MenuStudio
                 }
             }
 
+            bool changesMenu = features.Count > 0 || ActiveComponents(model, s_hapticSocketType).Count > 0 || ActiveComponents(model, s_hapticPlugType).Count > 0;
+            var splits = changesMenu ? SplitAsModularAvatar(model) : new List<MaSplit>();
+
             // Same order as the build steps: a folder belongs to whatever made it first.
             foreach (var f in features)
                 if (f.model.GetType() == s_fullControllerType) AddFullControllerMenus(model, f.comp, f.model, f.order);
@@ -448,7 +451,7 @@ namespace lilMCR.MenuStudio
             moveRules.Insert(0, new MoveRule { fromPath = "Holes", toPath = spsPath });
 
             // Simulate MoveMenuItem + SetIcon (MenuChangesService.BetweenSteps pattern)
-            if (features.Count > 0 || ActiveComponents(model, s_hapticSocketType).Count > 0 || ActiveComponents(model, s_hapticPlugType).Count > 0)
+            if (changesMenu)
             {
                 ApplyIcons(model, iconRules);
                 foreach (var mr in moveRules)
@@ -462,6 +465,67 @@ namespace lilMCR.MenuStudio
             SortPages(model);
             foreach (var rr in reorderRules)
                 ApplyReorderRule(model, rr.path, rr.position);
+            JoinUntouched(model, splits);
+        }
+
+        /// <summary>A page over the limit and the page Modular Avatar moves the rest of it to.</summary>
+        sealed class MaSplit
+        {
+            public MSPage page, rest;
+            public List<MSSlot> pageSlots, restSlots;
+        }
+
+        /// <summary>
+        /// MA builds the menu before VRCFury and has split its long pages by then: what VRCFury adds comes after "More", and
+        /// it does not find a folder that is behind it.
+        /// </summary>
+        static List<MaSplit> SplitAsModularAvatar(MSModel model)
+        {
+            var splits = new List<MaSplit>();
+            int max = VRCExpressionsMenu.MAX_CONTROLS;
+            if (max > 1000) return splits;   // such an SDK has no limit MA could split at
+            foreach (var first in model.pages.Values.ToList())
+            {
+                for (var page = first; page.slots.Count > max;)
+                {
+                    var rest = new MSPage
+                    {
+                        key = new object(),
+                        parent = page,
+                        title = "More",
+                        childRoot = page.childRoot,
+                        vfFolderPath = CombinePath(MSModel.BuildFolderPathForPage(page), "More"),
+                    };
+                    rest.slots.AddRange(page.slots.GetRange(max - 1, page.slots.Count - max + 1));
+                    page.slots.RemoveRange(max - 1, rest.slots.Count);
+                    page.slots.Add(new MSSlot { kind = MSSlotKind.More, name = "More", type = VRCExpressionsMenu.Control.ControlType.SubMenu, submenu = rest });
+                    SetParent(rest.slots, page, rest);
+                    model.pages[rest.key] = rest;
+                    splits.Add(new MaSplit { page = page, rest = rest, pageSlots = page.slots.ToList(), restSlots = rest.slots.ToList() });
+                    page = rest;
+                }
+            }
+            return splits;
+        }
+
+        /// <summary>Where VRCFury changed nothing the page is shown whole again, and only split for display.</summary>
+        static void JoinUntouched(MSModel model, List<MaSplit> splits)
+        {
+            for (int i = splits.Count - 1; i >= 0; i--)
+            {
+                var s = splits[i];
+                if (!s.page.slots.SequenceEqual(s.pageSlots) || !s.rest.slots.SequenceEqual(s.restSlots)) continue;
+                s.page.slots.RemoveAt(s.page.slots.Count - 1);
+                s.page.slots.AddRange(s.rest.slots);
+                SetParent(s.rest.slots, s.rest, s.page);
+                model.pages.Remove(s.rest.key);
+            }
+        }
+
+        static void SetParent(List<MSSlot> slots, MSPage from, MSPage to)
+        {
+            foreach (var s in slots)
+                if (s.submenu != null && s.submenu.parent == from) s.submenu.parent = to;
         }
 
         static void SortPages(MSModel model)
@@ -805,7 +869,7 @@ namespace lilMCR.MenuStudio
         static List<MSSlot> FindMatchingSlots(MSPage page, string unescapedName, bool submenusOnly = false)
         {
             if (page == null) return new List<MSSlot>();
-            var candidates = page.slots.FindAll(s => s != null && s.kind != MSSlotKind.More && (!submenusOnly || s.IsSubMenu));
+            var candidates = page.slots.FindAll(s => s != null && (!submenusOnly || s.IsSubMenu));
             var found = candidates.FindAll(s => string.Equals(s.name, unescapedName, StringComparison.Ordinal));
             if (found.Count > 0) return found;
             string wanted = Normalize(unescapedName);
@@ -929,7 +993,7 @@ namespace lilMCR.MenuStudio
             slot.submenu.vfFolderPath = newPath;
             foreach (var c in slot.submenu.slots)
             {
-                if (c == null || c.kind == MSSlotKind.More) continue;
+                if (c == null) continue;
                 UpdateSubtreePaths(c, CombinePath(newPath, c.name), slot.submenu, visited);
             }
         }
@@ -1126,8 +1190,7 @@ namespace lilMCR.MenuStudio
             {
                 if (CanDirectDestroyComponent(slot.vfComponent))
                 {
-                    RemoveAvatarRootRulesForPath(avatar, slot.vfSourcePath, slot.vfCurrentPath);
-                    Undo.DestroyObjectImmediate(slot.vfComponent);
+                    DeleteToggles(new[] { slot }, avatar);
                     return true;
                 }
                 return UpsertMoveMenuItem(avatar, slot.vfSourcePath, slot.vfCurrentPath, "");
@@ -1140,10 +1203,8 @@ namespace lilMCR.MenuStudio
                 // VRCFury would leave the folder in the menu when only its controls are taken out.
                 if (!leaves.TrueForAll(l => l.kind == MSSlotKind.VrcFuryToggle && CanDirectDestroyComponent(l.vfComponent)) || leaves.Count == 0)
                     return UpsertMoveMenuItem(avatar, slot.vfSourcePath, slot.vfCurrentPath, "");
-                bool any = false;
-                foreach (var leaf in leaves)
-                    if (DeleteOrHideInternal(leaf, avatar)) any = true;
-                return any;
+                DeleteToggles(leaves, avatar);
+                return true;
             }
 
             if (slot.kind == MSSlotKind.VrcFuryAsset || slot.kind == MSSlotKind.VrcFurySps)
@@ -1152,6 +1213,29 @@ namespace lilMCR.MenuStudio
             }
 
             return false;
+        }
+
+        /// <summary>Takes the toggles out, and the rules of the avatar that no other control needs.</summary>
+        static void DeleteToggles(IList<MSSlot> toggles, VRCAvatarDescriptor avatar)
+        {
+            foreach (var slot in toggles)
+                if (slot.vfComponent != null) Undo.DestroyObjectImmediate(slot.vfComponent);
+            HashSet<string> used = null;
+            foreach (var slot in toggles) RemoveAvatarRootRulesForPath(avatar, slot.vfSourcePath, slot.vfCurrentPath, ref used);
+        }
+
+        /// <summary>The paths of every control in the menu: where rules find it first, and where it ends up.</summary>
+        static HashSet<string> MenuPaths(VRCAvatarDescriptor avatar)
+        {
+            var paths = new HashSet<string>();
+            foreach (var page in new MSModel(avatar).pages.Values)
+                foreach (var s in page.slots)
+                {
+                    paths.Add(s.vfSourcePath ?? "");
+                    paths.Add(!string.IsNullOrEmpty(s.vfCurrentPath) ? s.vfCurrentPath : CombinePath(MSModel.BuildFolderPathForPage(page), s.name));
+                }
+            paths.Remove("");
+            return paths;
         }
 
         static void CollectAllLeafSlots(MSPage page, List<MSSlot> outList, HashSet<MSPage> visited = null)
@@ -1586,7 +1670,7 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        static void RemoveAvatarRootRulesForPath(VRCAvatarDescriptor avatar, string srcPath, string curPath)
+        static void RemoveAvatarRootRulesForPath(VRCAvatarDescriptor avatar, string srcPath, string curPath, ref HashSet<string> used)
         {
             if (avatar == null) return;
             bool hasSrc = !string.IsNullOrEmpty(srcPath);
@@ -1599,23 +1683,26 @@ namespace lilMCR.MenuStudio
                 if (f == null) continue;
                 var ft = f.GetType();
                 bool hit = false;
+                string first = "", second = "";
                 if (ft == s_moveMenuItemType)
                 {
-                    string fp = GetString(s_moveFromPath, f);
-                    string tp = GetString(s_moveToPath, f);
+                    string fp = first = GetString(s_moveFromPath, f);
+                    string tp = second = GetString(s_moveToPath, f);
                     hit = (hasSrc && fp == srcPath) || (hasCur && tp == curPath);
                 }
                 else if (ft == s_setIconType)
                 {
-                    string p = GetString(s_setIconPath, f);
+                    string p = first = GetString(s_setIconPath, f);
                     hit = (hasSrc && p == srcPath) || (hasCur && p == curPath);
                 }
                 else if (ft == s_reorderMenuItemType)
                 {
-                    string p = GetString(s_reorderPath, f);
+                    string p = first = GetString(s_reorderPath, f);
                     hit = (hasSrc && p == srcPath) || (hasCur && p == curPath);
                 }
-                if (hit) Undo.DestroyObjectImmediate(c);
+                if (!hit) continue;
+                if (used == null) used = MenuPaths(avatar);
+                if (!used.Contains(first) && !used.Contains(second)) Undo.DestroyObjectImmediate(c);
             }
         }
     }

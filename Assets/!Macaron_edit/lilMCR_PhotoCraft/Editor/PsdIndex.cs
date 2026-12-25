@@ -588,6 +588,24 @@ internal sealed partial class PsdIndex {
         foreach(var a in rows.Concat(Flatten(roots)).Distinct())a.Release();
         ReleaseBelow();if(mix)Object.DestroyImmediate(mix);if(composite)Object.DestroyImmediate(composite);
     }
+    // The pictures of the file and of the masks: Load and BindMask make them again when the layer is drawn. Painted pixels stay.
+    internal static void Unload(Row a){
+        if(a.pixels)Object.DestroyImmediate(a.pixels);
+        if(a.mask)Object.DestroyImmediate(a.mask);
+        a.pixels=a.mask=null;
+    }
+    internal void Unload(){
+        foreach(var a in rows.Concat(Flatten(roots)))if(a!=null)Unload(a);
+        ReleaseBelow();if(composite)Object.DestroyImmediate(composite);
+        composite=null;compositeValid=false;
+    }
+    // What Unload gives back.
+    internal long LoadedBytes(){
+        long bytes=composite?4L*composite.width*composite.height:0;
+        foreach(var a in rows.Concat(Flatten(roots)).Distinct())if(a!=null)
+            bytes+=(a.pixels?4L*a.pixels.width*a.pixels.height:0)+(a.mask?(long)a.mask.width*a.mask.height:0);
+        return bytes;
+    }
     internal static bool CanPaint(Row a)
     {
         if(a==null||!a.raster)return false;
@@ -603,6 +621,7 @@ internal sealed partial class PsdIndex {
         a.edited=true;
     }
     bool compositeValid,previewUnavailable;
+    internal bool HasPreview=>compositeValid&&composite;
     internal RenderTexture PreviewComposite(int w,int h,out string error)
     {
         error=null;

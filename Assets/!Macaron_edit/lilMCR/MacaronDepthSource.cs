@@ -269,7 +269,15 @@ namespace liltoon_MCR
                         if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
                     }
                 }
-                MacaronCore.RemapAvatarClipMaterials(avatar, remap, "lilMCR Switch to PCSS-Only");
+                List<string> kept = MacaronCore.RemapAvatarClipMaterials(avatar, remap, "lilMCR Switch to PCSS-Only");
+                if(kept.Count > 0)
+                {
+                    Debug.LogWarning("[lilMCR] These animation clips are shared with other avatars (or read-only), so they still switch to the original material "
+                        + "with its depth effects. Give this avatar its own copy of the clip to fix it:\n" + string.Join("\n", kept));
+                    HashSet<Material> unused = MacaronCore.DeleteUnusedCopies(avatar, remap.Values);
+                    resolved.RemoveAll(unused.Contains);
+                    isolatedMeta.RemoveAll(kv => unused.Contains(kv.Key));
+                }
             }
 
             for(int i = 0; i < resolved.Count; i++)

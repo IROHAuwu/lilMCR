@@ -964,7 +964,11 @@ namespace liltoon_MCR
             SwapAvatarMaterials(avatar, result);
 
             // Outfit toggles, FaceEmo expressions, and other material swaps in the avatar's clips follow converted/reset materials.
-            RemapConvertedClipMaterials(avatar, result, isolatedSources, log);
+            foreach(Entry e in RemapConvertedClipMaterials(avatar, plan, result, isolatedSources, log))
+            {
+                if(e.Action == Job.Convert) converted--; else reset--;
+                skipped++;
+            }
 
             WarnSharedAxis(avatar, result, log);
             // Per-avatar part of the tier: Uzumore per-avatar values (Reach / Layer Offset) and lilMCR PCSS light
@@ -1143,7 +1147,11 @@ namespace liltoon_MCR
 
             SwapAvatarMaterials(targetAvatar, result);
 
-            RemapConvertedClipMaterials(targetAvatar, result, isolatedSources, log);
+            foreach(Entry e in RemapConvertedClipMaterials(targetAvatar, entries, result, isolatedSources, log))
+            {
+                if(e.Action == Job.Convert) summary.Converted--; else summary.Reset--;
+                summary.Skipped++;
+            }
 
             // Excluded or skipped materials, animated swaps and World Shadow can still need this lamp.
             if(!MacaronDepthSource.NeedsDepthSource(targetAvatar))
@@ -1550,7 +1558,7 @@ namespace liltoon_MCR
                     }
                     else prefabProtected++;
                 }
-                MacaronContainer.CleanupEmptyRoot(avatar);
+                MacaronLightAdjuster.CleanupRootMenuIfEmpty(avatar);
                 if(prefabProtected > 0)
                 {
                     message.Append("\n").Append(ML.F("有 {0} 個模組屬於 Prefab 內部結構無法直接移除（如需移除請在 Prefab 模式操作）。", prefabProtected));
@@ -1644,10 +1652,13 @@ namespace liltoon_MCR
             return entries;
         }
 
-        private static void RemapConvertedClipMaterials(
+        // Returns the entries that keep their original because only clips that could not be changed use them. Their
+        // copies are deleted and taken out of result and isolatedSources.
+        private static List<Entry> RemapConvertedClipMaterials(
             GameObject targetAvatar,
+            List<Entry> entries,
             Dictionary<Material, Material> result,
-            IEnumerable<KeyValuePair<Material, Material>> isolatedSources,
+            List<KeyValuePair<Material, Material>> isolatedSources,
             StringBuilder log)
         {
             var clipRemap = new Dictionary<Material, Material>();
@@ -1667,12 +1678,24 @@ namespace liltoon_MCR
                         clipRemap[kv.Value] = kv.Key;
                 }
             }
-            if(clipRemap.Count == 0) return;
-            foreach(string kept in MacaronCore.RemapAvatarClipMaterials(targetAvatar, clipRemap, "lilMCR Assign Materials"))
+            var dropped = new List<Entry>();
+            if(clipRemap.Count == 0) return dropped;
+            List<string> keptClips = MacaronCore.RemapAvatarClipMaterials(targetAvatar, clipRemap, "lilMCR Assign Materials");
+            foreach(string kept in keptClips)
             {
                 if(log != null)
                     log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
             }
+            if(keptClips.Count == 0) return dropped;
+
+            HashSet<Material> unused = MacaronCore.DeleteUnusedCopies(targetAvatar, clipRemap.Values);
+            foreach(Entry e in entries)
+            {
+                Material copy;
+                if(result.TryGetValue(e.Material, out copy) && unused.Contains(copy) && result.Remove(e.Material)) dropped.Add(e);
+            }
+            isolatedSources.RemoveAll(kv => unused.Contains(kv.Key));
+            return dropped;
         }
     }
 

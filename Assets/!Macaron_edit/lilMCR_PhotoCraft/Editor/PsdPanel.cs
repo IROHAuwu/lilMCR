@@ -69,9 +69,10 @@ public sealed partial class PhotoCraft {
         var d=c.psd;var list=d.Siblings(a);int index=list.IndexOf(a);
         var removed=d.Flatten(new List<Row>{a}).Where(z=>z!=null).ToArray();
         bool detached=true;
+        foreach(var z in removed)PsdIndex.Unload(z);
         if(!RememberLayout(c,()=>{
             if(detached){list.Insert(Mathf.Clamp(index,0,list.Count),a);d.active=a;}
-            else {list.Remove(a);d.active=null;}
+            else {list.Remove(a);d.active=null;foreach(var z in removed)PsdIndex.Unload(z);}
             detached=!detached;frameMode=2;focus=null;Changed(g,c);
         },removed.Sum(EstimateRowBytes),()=>{if(detached)foreach(var z in removed)z.Release();}))
             throw new InvalidOperationException(L("圖層超出 Undo 記憶體上限，請先儲存。","履歴メモリ上限を超えています。先に保存してください。"));

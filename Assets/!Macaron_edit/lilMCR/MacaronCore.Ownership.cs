@@ -986,6 +986,18 @@ namespace liltoon_MCR
             return kept;
         }
 
+        /// <summary>
+        /// After RemapAvatarClipMaterials: a clip that could not be changed keeps the original, so the copy made for it is
+        /// used by nothing. Deletes such copies and returns them (destroyed: only good for comparing references).
+        /// </summary>
+        internal static HashSet<Material> DeleteUnusedCopies(GameObject avatar, IEnumerable<Material> copies)
+        {
+            var unused = new HashSet<Material>(copies);
+            unused.ExceptWith(CollectAvatarMaterials(avatar));
+            foreach(Material copy in new List<Material>(unused)) AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(copy));
+            return unused;
+        }
+
         // Modular Avatar's own material toggles (MA Material Setter / MA Material Swap) store materials, not clips. The Swap
         // works only on renderers that still use its "From" material, so it stops working when the tools replace that one.
         private static readonly string[] MaterialSwitchTypes = { "ModularAvatarMaterialSetter", "ModularAvatarMaterialSwap" };

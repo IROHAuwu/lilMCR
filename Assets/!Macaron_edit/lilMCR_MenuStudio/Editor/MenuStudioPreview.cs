@@ -283,9 +283,7 @@ namespace lilMCR.MenuStudio
                     if (item == null) continue;
                     var desc = item.GetComponentInParent<VRCAvatarDescriptor>();
                     if (desc == null || desc.gameObject == built) continue;
-                    string rel = RelativePath(desc.transform, item.transform);
-                    if (rel == null) continue;
-                    var t = rel.Length == 0 ? built.transform : built.transform.Find(rel);
+                    var t = Counterpart(desc.transform, item.transform, built.transform);
                     if (t == null) continue;
                     var src = item.GetComponents<ModularAvatarMenuItem>();
                     var dst = t.GetComponents<ModularAvatarMenuItem>();
@@ -307,9 +305,7 @@ namespace lilMCR.MenuStudio
                         ? s_fxAvatar.transform
                         : FindAvatarRoot(entry.target);
                     if (root == null || root.gameObject == built) continue;
-                    string rel = RelativePath(root, entry.target);
-                    if (rel == null) continue;
-                    var t = rel.Length == 0 ? built.transform : built.transform.Find(rel);
+                    var t = Counterpart(root, entry.target, built.transform);
                     if (t != null)
                     {
                         try
@@ -411,15 +407,33 @@ namespace lilMCR.MenuStudio
             return null;
         }
 
-        static string RelativePath(Transform root, Transform t)
+        /// <summary>
+        /// The object of a build copy that t was copied to. Not by path: siblings may share a name, and a name may hold a '/'.
+        /// </summary>
+        static Transform Counterpart(Transform root, Transform t, Transform copy)
         {
-            var parts = new List<string>();
-            for (var c = t; c != null; c = c.parent)
+            if (t == root) return copy;
+            var parent = t.parent != null ? Counterpart(root, t.parent, copy) : null;
+            if (parent == null) return null;
+            int nth = 0, nthUploaded = 0, same = 0;
+            bool passed = false;
+            foreach (Transform s in t.parent)
             {
-                if (c == root) { parts.Reverse(); return string.Join("/", parts.ToArray()); }
-                parts.Add(c.name);
+                if (s.name != t.name) continue;
+                same++;
+                if (s == t) passed = true;
+                if (passed) continue;
+                nth++;
+                if (!s.CompareTag("EditorOnly")) nthUploaded++;
             }
-            return null;
+            var found = new List<Transform>();
+            foreach (Transform s in parent) if (s.name == t.name) found.Add(s);
+            if (found.Count < same)   // NDMF has already deleted the EditorOnly ones
+            {
+                if (t.CompareTag("EditorOnly")) return null;
+                nth = nthUploaded;
+            }
+            return nth < found.Count ? found[nth] : null;
         }
 
         public static bool Active
@@ -690,7 +704,7 @@ namespace lilMCR.MenuStudio
                 if (merged != null) return merged;
                 merged = new Dictionary<string, float>();
                 foreach (var c in avatar.GetComponentsInChildren<ModularAvatarParameters>(true))
-                    if (c.parameters != null)
+                    if (c.parameters != null && !MSVrcFury.IsEditorOnly(c.transform, avatar.transform))
                         foreach (var p in c.parameters)
                             if (!p.isPrefix && !string.IsNullOrEmpty(p.nameOrPrefix) && p.defaultValue != 0f && !merged.ContainsKey(p.nameOrPrefix))
                                 merged.Add(p.nameOrPrefix, p.defaultValue);
@@ -808,6 +822,7 @@ namespace lilMCR.MenuStudio
             // MA puts these into one Direct tree in front of the other FX layers.
             foreach (var m in MacaronCore.MergeMotions(avatar.gameObject))
             {
+                if (MSVrcFury.IsEditorOnly(m.transform, avatar.transform)) continue;
                 var motion = MacaronCore.ReadMergeMotion(m);
                 if (motion != null) list.Add(new LayerSource { motion = motion, pathRoot = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform) });
             }
@@ -831,7 +846,7 @@ namespace lilMCR.MenuStudio
             }
             foreach (var m in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
             {
-                if (m == null) continue;   // MA merges those of hidden accessories too
+                if (m == null || MSVrcFury.IsEditorOnly(m.transform, avatar.transform)) continue;   // MA merges those of hidden accessories too
                 var ac = m.animator as AnimatorController;
                 if (ac == null) continue;
                 Transform root = avatar.transform;
@@ -1008,6 +1023,12 @@ namespace lilMCR.MenuStudio
                     {
                         float span = sorted[i + 1].threshold - sorted[i].threshold;
                         float wB = span > 1e-5f ? Mathf.Clamp01((p - sorted[i].threshold) / span) : 1f;
+                        if (wB <= 0.001f || wB >= 0.999f)   // one motion alone: also its material swaps, or a tree inside
+                        {
+                            var only = (wB >= 0.999f ? sorted[i + 1] : sorted[i]).motion;
+                            if (only != null) ApplyMotion(pathRoot, only, state, defaults, ctrl);
+                            return;
+                        }
                         ApplyBlendedPair(pathRoot, sorted[i].motion, 1f - wB, sorted[i + 1].motion, wB, state, defaults, ctrl);
                         return;
                     }

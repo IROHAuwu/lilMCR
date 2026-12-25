@@ -479,7 +479,7 @@ namespace lilMCR.BodyStudio
 
             DrawPresetCardGrid(cachedHeadPresets, draft, availableWidth, preset =>
             {
-                BodyStudioPresetData solved = BodyStudioBoneResolver.SolveAdaptivePreset(avatarRoot, boneMap, preset);
+                BodyStudioPresetData solved = SolveFromRestPose(avatarRoot, boneMap, preset);
                 solved.name = BodyStudioLocalization.T(preset.name);
                 applyPreset?.Invoke(solved);
             });
@@ -500,11 +500,18 @@ namespace lilMCR.BodyStudio
             DrawPresetCardGrid(cachedAnimePresets, draft, availableWidth, preset =>
             {
                 BodyStudioPresetData solved = preset.targets.useAdaptiveTargets
-                    ? BodyStudioBoneResolver.SolveAdaptivePreset(avatarRoot, boneMap, preset)
+                    ? SolveFromRestPose(avatarRoot, boneMap, preset)
                     : preset.Clone();
                 solved.name = BodyStudioLocalization.T(preset.name);
                 applyPreset?.Invoke(solved);
             });
+        }
+
+        // The solver measures the skeleton as it stands in the scene.
+        private static BodyStudioPresetData SolveFromRestPose(GameObject avatarRoot, BodyBoneMap boneMap, BodyStudioPresetData preset)
+        {
+            BodyStudioPosePreview.Stop();
+            return BodyStudioBoneResolver.SolveAdaptivePreset(avatarRoot, boneMap, preset);
         }
 
         private void DrawPresetCardGrid(

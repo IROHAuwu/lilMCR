@@ -321,17 +321,19 @@ namespace liltoon_MCR.ColorChanger
             else fmt = hasAlpha ? TextureFormat.DXT5 : TextureFormat.DXT1;
             if(tex.width % 4 == 0 && tex.height % 4 == 0)
                 EditorUtility.CompressTexture(tex, fmt, TextureCompressionQuality.Normal);
-            EnableMipStreaming(tex);
+            SetBuildFlags(tex);
             return tex;
         }
 
-        public static void EnableMipStreaming(Texture2D tex)
+        // Streamed mip maps, and no second copy of the pixels in main memory: the flags of an imported texture.
+        // Set on the serialized object, so that the pixels stay with the texture until the build saves it.
+        static void SetBuildFlags(Texture2D tex)
         {
-            var so = new SerializedObject(tex);
-            SerializedProperty p = so.FindProperty("m_StreamingMipmaps");
-            if(p != null)
+            using(var so = new SerializedObject(tex))
             {
-                p.boolValue = true;
+                SerializedProperty streaming = so.FindProperty("m_StreamingMipmaps"), readable = so.FindProperty("m_IsReadable");
+                if(streaming != null) streaming.boolValue = true;
+                if(readable != null) readable.boolValue = false;
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
         }

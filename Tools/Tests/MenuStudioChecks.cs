@@ -395,11 +395,15 @@ public static class MenuStudioChecks
     static Type Installed(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
     static void Put(object target, string field, object value) => target.GetType().GetField(field, All).SetValue(target, value);
 
-    static void Fury(string feature, params (string field, object value)[] values)
+    static void Fury(string feature, params (string field, object value)[] values) => FuryOn(Child(feature), feature, values);
+
+    static Component FuryOn(GameObject go, string feature, params (string field, object value)[] values)
     {
         object content = System.Activator.CreateInstance(Installed("VF.Model.Feature." + feature), true);
         foreach (var v in values) Put(content, v.field, v.value);
-        Put(Child(feature).AddComponent(Installed("VF.Model.VRCFury")), "content", content);
+        var component = go.AddComponent(Installed("VF.Model.VRCFury"));
+        Put(component, "content", content);
+        return component;
     }
 
     // The page order of a real VRCFury build. Needs VRCFury.
@@ -464,14 +468,228 @@ public static class MenuStudioChecks
         Shows(Get(Model(true), "root"), "Own,HatOn", "during a build, when they are in the menu asset already");
     }
 
-    static readonly Action[] OpenSceneChecks = { DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
+    static ModularAvatarMenuItem Tool(string name, Transform parent, Control control)
+    {
+        var item = Child(name, parent).AddComponent<ModularAvatarMenuItem>();
+        control.name = item.label = "Tool " + name;   // as the Light Adjuster writes its items
+        item.Control = control;
+        item.MenuSource = SubmenuSource.Children;
+        return item;
+    }
+
+    static ModularAvatarMenuItem ToolMenu()
+    {
+        var root = Tool("lilMCR", null, Sub("", null));
+        root.gameObject.AddComponent<ModularAvatarMenuInstaller>();
+        return root;
+    }
+
+    // The menu shows the new name; an object that something finds by its name keeps it.
+    static void RenameKeepsPaths()
+    {
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        var tools = ToolMenu();
+        var shadow = Tool("lilMCR_WorldShadow", tools.transform, Sub("", null));
+        var row = Tool("Brightness", shadow.transform, Switch("Brightness"));
+        var hat = Item("Hat", "Hat");
+        hat.gameObject.AddComponent<MeshRenderer>();
+        var lamp = Item("Lamp", "Lamp");
+        lamp.gameObject.AddComponent<Light>();
+        var animated = Item("Animated", "Animated");
+        var beside = Item("Beside", "Beside");
+        MacaronCore.EnsureFolder(Folder);
+        var fx = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Paths.controller");
+        fx.layers[0].stateMachine.AddState("On").motion = DirectTree("Paths", ("Animated", Clip("Animated/Deep", typeof(GameObject), "m_IsActive", 1)));
+        avatar.customizeAnimationLayers = true;
+        avatar.baseAnimationLayers = new[] { new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = fx } };
+
+        foreach (var item in new[] { tools, shadow, row, hat, lamp, animated })
+        {
+            string before = item.name;
+            Call(Edit, "Rename", item, "New " + before);
+            Require(item.name == before && item.label == "New " + before, before + " became " + item.name + " / " + item.label);
+        }
+        Call(Edit, "Rename", beside, "Hat");
+        Require(beside.name == "Beside" && beside.label == "Hat", "took the name of the object next to it");
+        Call(Edit, "Rename", shadow, "");
+        Require(shadow.name == "lilMCR_WorldShadow" && shadow.label == " ", "an empty name");
+        Require(Has(Root(), "New lilMCR"), "the menu does not show the new name");
+
+        var plain = Create("Toggle", "Plain");
+        Call(Edit, "Rename", plain, "Coat");
+        Require(plain.name == "Coat" && plain.label == "", "a toggle of its own: " + plain.name + " / " + plain.label);
+        Call(Edit, "Rename", plain, "<b>Boots</b>");
+        Require(plain.name == "Boots" && plain.label == "<b>Boots</b>", "a styled toggle: " + plain.name + " / " + plain.label);
+    }
+
+    static void ToolsStayInTheirMenu()
+    {
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        var folder = Create("SubMenu", "Folder");
+        var tools = ToolMenu();
+        var master = Tool("lilMCR_MasterSwitch", tools.transform, Switch("Master"));
+        var adjuster = Tool("lilMCR_LightAdjuster", tools.transform, Sub("", null));
+        Tool("Brightness", adjuster.transform, Switch("Brightness"));
+        object Own(ModularAvatarMenuItem item) => Slot(Page("Tool lilMCR"), item.label);
+
+        Require(!(bool)Call(Edit, "Move", Own(adjuster), Page("Folder"), int.MaxValue, avatar) && adjuster.transform.parent == tools.transform, "adjuster moved");
+        Require(!(bool)Call(Edit, "Move", Own(master), Root(), 0, avatar) && master.transform.parent == tools.transform, "master switch moved");
+        Require(Call(Edit, "Group", Own(adjuster), Own(master), Page("Tool lilMCR"), 0, "New", avatar) == null && tools.transform.childCount == 2, "grouped");
+        Require(!(bool)Call(Edit, "MergeSubmenus", Slot(Root(), "Tool lilMCR"), Slot(Root(), "Folder")), "container emptied");
+        Require(!(bool)Call(Edit, "MergeSubmenus", Own(adjuster), Slot(Root(), "Folder")) && adjuster != null, "adjuster emptied");
+        Require((bool)Call(Edit, "Move", Own(adjuster), Page("Tool lilMCR"), 0, avatar) && adjuster.transform.GetSiblingIndex() == 0, "order in its own menu");
+        Require((bool)Call(Edit, "Move", Slot(Page("Tool lilMCR"), master.label), Page("Tool lilMCR"), 0, avatar) && folder != null, "order of the switch");
+    }
+
+    static void EditorOnlyIsNotUploaded()
+    {
+        NewAvatar();
+        Accessory("Hat", Menu("HatMenu", Switch("HatOn")), null);
+        var outfit = Child("Outfit");
+        Accessory("Bag", Menu("BagMenu", Switch("BagOn")), null).transform.SetParent(outfit.transform, false);
+        var cycle = Child("Cycle", outfit.transform).AddComponent<MacaronMenuCycle>();
+        cycle.parameter = "Step";
+        cycle.stateNames = new List<string> { "1", "2" };
+        int Bits() => (int)Get(Call(Find("lilMCR.MenuStudio.MSDoctor"), "Analyze", avatar, Model(), true), "bitsUsed");
+        int Print() => (int)Call(Find("lilMCR.MenuStudio.MSModel"), "ComputeHierarchyFingerprint", avatar);
+        Shows(Root(), "HatOn,BagOn", "fixture");
+        Require(Bits() == 8, "fixture bits: " + Bits());
+        int before = Print();
+        outfit.tag = "EditorOnly";
+        Require(Print() != before, "the window does not notice the tag");
+        Shows(Root(), "HatOn", "with an EditorOnly outfit");
+        Require(Bits() == 0, "bits: " + Bits());
+    }
+
+    // Siblings of one name and a '/' in a name: the build copy gets every previewed default back on the right object.
+    static void PreviewLeavesTheBuildCopy()
+    {
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        var unused = Create("Toggle", "A");
+        var first = Create("Toggle", "A");
+        var second = Create("Toggle", "A");
+        var slash = Create("Toggle", "A");
+        slash.name = "Hat/Cap";
+        unused.tag = "EditorOnly";
+        first.isDefault = true;
+        Call(Preview, "SetToggle", second, true, avatar);
+        Call(Preview, "SetToggle", slash, true, avatar);
+        foreach (bool stripped in new[] { false, true })
+        {
+            var copy = UnityEngine.Object.Instantiate(avatar.gameObject);
+            try
+            {
+                Transform Copied(int i) => copy.GetComponentsInChildren<ModularAvatarMenuItem>(true)[i].transform;
+                if (stripped) UnityEngine.Object.DestroyImmediate(Copied(0).gameObject);
+                int skip = stripped ? 0 : 1;
+                foreach (var type in new[] { Preview, Find("lilMCR.EdgeFade.EdgeFadeWindow") })
+                    foreach (var (item, at) in new[] { (first, 0), (second, 1), (slash, 2) })
+                        Require((Transform)Call(type, "Counterpart", avatar.transform, item.transform, copy.transform) == Copied(at + skip), type.Name + ": wrong object for " + item.name + " " + at);
+                Call(Preview, "RestoreOnBuild", copy);
+                string defaults = string.Join(",", copy.GetComponentsInChildren<ModularAvatarMenuItem>(true).Skip(skip).Select(i => i.isDefault));
+                Require(defaults == "True,False,False", "uploaded defaults: " + defaults);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(copy); }
+        }
+        Call(Preview, "EndAll");
+    }
+
+    static void MiddleStepOfABlendTree()
+    {
+        NewAvatar();
+        MacaronCore.EnsureFolder(Folder);
+        var mesh = Child("Mesh").AddComponent<MeshRenderer>();
+        var materials = new Material[3];
+        var clips = new AnimationClip[3];
+        for (int i = 0; i < 3; i++)
+        {
+            materials[i] = new Material(Shader.Find("Standard"));
+            AssetDatabase.CreateAsset(materials[i], Folder + "/Look" + i + ".mat");
+            clips[i] = new AnimationClip { name = "Look" + i };
+            AnimationUtility.SetObjectReferenceCurve(clips[i], EditorCurveBinding.PPtrCurve("Mesh", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0, value = materials[i] } });
+        }
+        mesh.sharedMaterial = materials[0];
+        var tree = DirectTree("Looks", clips.Select(c => ("Look", (Motion)c)).ToArray());
+        tree.blendType = BlendTreeType.Simple1D;
+        tree.useAutomaticThresholds = false;
+        tree.blendParameter = "Look";
+        tree.children = clips.Select((c, i) => new ChildMotion { motion = c, threshold = i, timeScale = 1 }).ToArray();
+        var fx = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Looks.controller");
+        fx.AddParameter("Look", AnimatorControllerParameterType.Float);
+        fx.layers[0].stateMachine.AddState("Look").motion = tree;
+        avatar.customizeAnimationLayers = true;
+        avatar.baseAnimationLayers = new[] { new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = fx } };
+        foreach (int step in new[] { 2, 1 })
+        {
+            Call(Preview, "SetFxParam", avatar, "Look", (float)step);
+            Require(mesh.sharedMaterial == materials[step], "step " + step + " shows " + mesh.sharedMaterial.name);
+        }
+        Call(Preview, "EndAll");
+        Require(mesh.sharedMaterial == materials[0], "not restored");
+    }
+
+    // MA splits a long page before VRCFury adds to it.
+    static void VrcFuryAfterALongPage()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        for (int i = 1; i <= 8; i++) Create("Toggle", "M" + i);
+        Create("SubMenu", "Clothes");
+        Fury("MoveMenuItem", ("fromPath", "Nothing"), ("toPath", "Else"));
+        Shows(Root(), "M1,M2,M3,M4,M5,M6,M7,M8,Clothes", "VRCFury adds nothing");
+        Fury("Toggle", ("name", "A"));
+        Fury("Toggle", ("name", "Clothes/Hat"));
+        Shows(Root(), "M1,M2,M3,M4,M5,M6,M7,More,A,Clothes", "root page");
+        Shows(Page("More"), "M8,Clothes", "second page");
+        Shows(Page("Clothes"), "Hat", "VRCFury's own folder");
+    }
+
+    static void TwoVrcFuryTogglesOfOnePath()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        foreach (int i in new[] { 1, 2 }) Fury("Toggle", ("name", "Clothes/Hat"));
+        var rule = FuryOn(avatar.gameObject, "MoveMenuItem", ("fromPath", "Clothes/Hat"), ("toPath", "Hats/Hat"));
+        Shows(Page("Hats"), "Hat,Hat", "fixture");
+
+        var window = ScriptableObject.CreateInstance(Find("lilMCR.MenuStudio.MenuStudioWindow"));
+        try
+        {
+            var second = Slots(Page("Hats"))[1];
+            Put(window, "avatar", avatar);
+            Put(window, "page", Page("Hats"));
+            Put(window, "selected", second);
+            window.GetType().GetMethod("Rebuild", All).Invoke(window, null);
+            object selected = Get(window, "selected");
+            Require(selected != null && selected != second && (Component)Get(selected, "vfComponent") == (Component)Get(second, "vfComponent"), "the selection went to the other toggle");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(window); }
+
+        Call(Edit, "Delete", Slots(Page("Hats"))[0], avatar);
+        Require(rule != null, "the other toggle lost its rule");
+        Shows(Page("Hats"), "Hat", "after deleting one");
+        Call(Edit, "Delete", Slots(Page("Hats"))[0], avatar);
+        Require(rule == null, "a rule without a toggle was left");
+    }
+
+    static readonly Action[] OpenSceneChecks = { RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
+        VrcFuryAfterALongPage, TwoVrcFuryTogglesOfOnePath, DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
         MergeMotionPreview, SnapshotOfAnInvertedToggle, IconOfHiddenClothing, VrcFuryMenuOrder, VrcFuryRulesHitEveryMatch, LilycalMenuOrder };
+
+    const string GeneratedFolder = "Assets/lilMCR";   // Menu Studio saves the empty menu of an avatar below it
+    static HashSet<string> Generated() => new HashSet<string>(AssetDatabase.GetAllAssetPaths().Where(p => p == GeneratedFolder || p.StartsWith(GeneratedFolder + "/", StringComparison.Ordinal)));
 
     /// <summary>For an open editor: only the checks that leave the open scene alone. Returns the report.</summary>
     public static string RunOpenScene()
     {
         var log = new System.Text.StringBuilder();
         int failed = 0;
+        var generatedBefore = Generated();
         keepScene = true;
         avatar = null;
         try
@@ -491,7 +709,11 @@ public static class MenuStudioChecks
                 }
             }
         }
-        finally { keepScene = false; }
+        finally
+        {
+            keepScene = false;
+            foreach (string path in Generated().Except(generatedBefore).OrderByDescending(p => p.Length).ToList()) AssetDatabase.DeleteAsset(path);
+        }
         return log.Append("MENU RESULT failed=" + failed).ToString();
     }
 

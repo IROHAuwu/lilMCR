@@ -16,7 +16,7 @@ namespace lilMCR.MenuStudio
     {
         MenuItem,             // an MA Menu Item in the hierarchy
         Asset,                // a control of a VRCExpressionsMenu asset (the avatar's own menu, or an installer's asset)
-        More,                 // the page-split "More" control MA adds (display only)
+        More,                 // the page-split "More" control MA adds (display only; with a submenu where VRCFury adds to a split page)
         VrcFuryToggle,        // VRCFury Toggle feature
         VrcFuryAsset,         // control from a VRCFury FullController menu asset
         VrcFurySps,           // VRCFury SPS folder or generated socket item
@@ -180,7 +180,8 @@ namespace lilMCR.MenuStudio
     /// <summary>
     /// The avatar's final expressions menu, resolved the way Modular Avatar resolves it (MA's VirtualMenu), but through
     /// MA's public NodeContext so every control remembers the menu item / asset / installer it came from.
-    /// Disabled installers are skipped, installers pulled by an Install Target appear there instead, and loops are cut.
+    /// Disabled installers and objects tagged EditorOnly (NDMF deletes them before MA) are skipped, installers pulled by an
+    /// Install Target appear there instead, and loops are cut.
     /// </summary>
     internal sealed class MSModel
     {
@@ -300,6 +301,7 @@ namespace lilMCR.MenuStudio
             {
                 if (!installer.enabled) continue;
                 if (installer.menuToAppend == null && installer.GetComponent<MenuSource>() == null) continue;
+                if (IsEditorOnly(installer)) continue;
                 object target = installer.installTargetMenu != null ? (object)installer.installTargetMenu : RootKey;
                 List<ModularAvatarMenuInstaller> list;
                 if (!targetToInstallers.TryGetValue(target, out list)) targetToInstallers[target] = list = new List<ModularAvatarMenuInstaller>();
@@ -310,7 +312,7 @@ namespace lilMCR.MenuStudio
                 foreach (Component t in avatar.GetComponentsInChildren(InstallTargetType, true))
                 {
                     var inst = InstallerOfTarget(t);
-                    if (inst == null) continue;
+                    if (inst == null || IsEditorOnly(t)) continue;
                     List<Component> list;
                     if (!installerToTargets.TryGetValue(inst, out list)) installerToTargets[inst] = list = new List<Component>();
                     list.Add(t);
@@ -347,6 +349,11 @@ namespace lilMCR.MenuStudio
 
             try { MSVrcFury.ApplyToModel(this); }
             catch (Exception e) { warnings.Add("VRCFury: " + e.Message); }
+        }
+
+        bool IsEditorOnly(Component c)
+        {
+            return MSVrcFury.IsEditorOnly(c.transform, avatar.transform);
         }
 
         void FillPending()
@@ -438,7 +445,7 @@ namespace lilMCR.MenuStudio
                     var t = transforms[i];
                     if (t == null) continue;
                     hash = hash * 31 + t.GetInstanceID();
-                    hash = hash * 31 + (t.gameObject.activeSelf ? 1 : 0);
+                    hash = hash * 31 + (t.gameObject.activeSelf ? 1 : 0) + (t.CompareTag("EditorOnly") ? 2 : 0);
                     hash = hash * 31 + t.GetSiblingIndex();
                     if (t.parent != null) hash = hash * 31 + t.parent.GetInstanceID();
                 }
@@ -543,6 +550,8 @@ namespace lilMCR.MenuStudio
             public void PushNode(MenuSource source)
             {
                 if (source == null || visiting.Contains(source)) return;
+                var comp = source as Component;
+                if (comp != null && model.IsEditorOnly(comp)) return;
                 visiting.Add(source);
                 var prevItem = currentItem;
                 var prevTarget = currentTarget;
@@ -550,7 +559,6 @@ namespace lilMCR.MenuStudio
                 {
                     var item = source as ModularAvatarMenuItem;
                     if (item != null) currentItem = item;
-                    var comp = source as Component;
                     if (comp != null && model.InstallTargetIs(comp))
                     {
                         // Install Target: it pulls its installer here.
@@ -576,7 +584,7 @@ namespace lilMCR.MenuStudio
 
             public void PushNode(ModularAvatarMenuInstaller installer)
             {
-                if (installer == null || visiting.Contains(installer)) return;
+                if (installer == null || visiting.Contains(installer) || model.IsEditorOnly(installer)) return;
                 visiting.Add(installer);
                 var prevInstaller = currentInstaller;
                 try

@@ -901,7 +901,8 @@ namespace liltoon_MCR
             return changed || blueNoiseChanged;
         }
 
-        /// <summary>True when any non-LightAdjuster animation clip on avatar animates _MCR_OccEnable, _MCR_ShadowEnable, or _MCR_DepthRimEnable.</summary>
+        /// <summary>True when an animation clip on avatar (other than the Light Adjuster's), a Menu Studio control or a VRCFury component
+        /// animates _MCR_OccEnable, _MCR_ShadowEnable, or _MCR_DepthRimEnable.</summary>
         public static bool HasAnimatedDepthProps(GameObject avatar)
         {
             if(avatar == null) return false;
@@ -918,7 +919,7 @@ namespace liltoon_MCR
                     if(IsAnimatedDepthPropName(bindings[i].propertyName)) return true;
                 }
             }
-            return VrcFuryAnimatedGroups(avatar, AnimDepth) != 0;
+            return System.Linq.Enumerable.Any(MenuStudioAnimatedTargets(avatar, AnimDepth)) || VrcFuryAnimatedGroups(avatar, AnimDepth) != 0;
         }
 
         /// <summary>Returns the set of materials on avatar whose depth feature enable switches are animated by any clip
@@ -1065,7 +1066,8 @@ namespace liltoon_MCR
 
             // Also scan Menu Studio components (Radial / Puppet / Cycle), which remain serialized authoring components
             // during BuildPhase.Resolving and only generate AnimationClips later in BuildPhase.Generating.
-            CollectMenuStudioAnimatedMaterials(avatar, groups, animatedTransforms, result);
+            foreach(KeyValuePair<Transform, int> target in MenuStudioAnimatedTargets(avatar, groups))
+                AddAnimatedTarget(target.Key, target.Value, animatedTransforms, result);
 
             // VRCFury makes its clips after NDMF has finished, for objects and materials that are not known here.
             unresolved |= VrcFuryAnimatedGroups(avatar, groups);
@@ -1131,16 +1133,13 @@ namespace liltoon_MCR
             }
         }
 
-        private static void CollectMenuStudioAnimatedMaterials(
-            GameObject avatar,
-            int groups,
-            HashSet<Transform>[] animatedTransforms,
-            HashSet<Material>[] result)
+        // The objects whose material switches Menu Studio controls animate, each with its group.
+        private static IEnumerable<KeyValuePair<Transform, int>> MenuStudioAnimatedTargets(GameObject avatar, int groups)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             foreach(MonoBehaviour mb in avatar.GetComponentsInChildren<MonoBehaviour>(true))
             {
-                if(mb == null || !mb.enabled || !mb.gameObject.activeInHierarchy) continue;
+                if(mb == null || !mb.enabled || !IsActiveInAvatar(mb.transform, avatar.transform)) continue;
                 Type mbType = mb.GetType();
                 string tn = mbType.Name;
                 if(tn != "MacaronMenuRadial" && tn != "MacaronMenuPuppet" && tn != "MacaronMenuCycle") continue;
@@ -1161,7 +1160,7 @@ namespace liltoon_MCR
                     int group = string.IsNullOrEmpty(prop) ? 0 : AnimatedGroupOf("material." + prop) & groups;
                     if(group == 0) continue;
                     var go = fTarget.GetValue(d) as GameObject;
-                    if(go != null) AddAnimatedTarget(go.transform, group, animatedTransforms, result);
+                    if(go != null) yield return new KeyValuePair<Transform, int>(go.transform, group);
                 }
             }
         }

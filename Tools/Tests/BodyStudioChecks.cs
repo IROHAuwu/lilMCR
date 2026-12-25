@@ -771,6 +771,52 @@ public static class BodyStudioChecks
         }
     }
 
+    // The solver and the window measure the skeleton of the scene, which stands in another pose during the pose preview.
+    static void PoseIsNotMeasured()
+    {
+        Avatar(); EditorWindow w = null;
+        var pose = Find("lilMCR.BodyStudio.BodyStudioPosePreview"); var resolver = Find("lilMCR.BodyStudio.BodyStudioBoneResolver");
+        var clip = new AnimationClip(); clip.SetCurve("Armature", typeof(Transform), "localPosition.x", AnimationCurve.Constant(0, 1, 0));
+        var hips = root.transform.Find("Armature/Hips"); var upright = hips.localRotation;
+        bool Posed() => (bool)pose.GetProperty("IsActive", All).GetValue(null);
+        void LieDown()
+        {
+            Require((bool)Call(null, pose, "Sample", root, Enum.ToObject(Find("lilMCR.BodyStudio.BodyStudioPoseKind"), 4), clip, 0f), "pose preview did not start");
+            hips.localRotation = Quaternion.Euler(80, 0, 0);
+        }
+        var preset = BodyStudioPreset.GetAnimeArchetypePresets().First(p => p.targets.useAdaptiveTargets && p.targets.targetHeightMeters > .3f);
+        try
+        {
+            var map = Call(null, resolver, "Resolve", root);
+            BodyMainParams Solve(Type type, string method) => ((BodyStudioPresetData)Call(null, type, method, root, map, preset)).main;
+            Call(null, pose, "Stop"); BodyMainParams want = Solve(resolver, "SolveAdaptivePreset");
+            LieDown();
+            var lying = Solve(resolver, "SolveAdaptivePreset");
+            Require(Mathf.Abs(lying.headSize - want.headSize) + Mathf.Abs(lying.overallHeight - want.overallHeight) > .02f, "the pose changes nothing, the test covers nothing");
+            Call(null, resolver, "InvalidateCache", root);
+            var got = Solve(Find("lilMCR.BodyStudio.BodyStudioPresetView"), "SolveFromRestPose");
+            Close(got.headSize, want.headSize, "head size of a preset chosen during the pose");
+            Close(got.overallHeight, want.overallHeight, "height of a preset chosen during the pose");
+            Require(!Posed() && hips.localRotation == upright, "the pose stays");
+
+            w = Open(); Tick(w);
+            float Height0() => ((BodyBaselineProfile)Win.GetField("cachedBaselineProfile", All).GetValue(w)).HeightMeters;
+            float Original() => ((BodyEstimatedMetrics)Win.GetField("cachedBaseMetrics", All).GetValue(w)).OriginalHeightMeters;
+            float height = Height0(), original = Original(); Require(height > .5f && original > .5f, "fixture");
+            LieDown(); Call(w, Win, "HandleUndoRedo"); Tick(w);
+            Close(Original(), original, "original height after an Undo during the pose"); Close(Height0(), height, "baseline after an Undo during the pose");
+            BodyStudioPreviewState.NotifyTopologyChanged(); LieDown(); Tick(w);
+            Close(Original(), original, "original height after a mesh change during the pose"); Close(Height0(), height, "baseline after a mesh change during the pose");
+            LieDown(); Tick(w); Require(Posed(), "the regular refresh ends the pose");
+        }
+        finally
+        {
+            Call(null, pose, "Stop");
+            if (w != null) Object.DestroyImmediate(w);
+            Object.DestroyImmediate(clip);
+        }
+    }
+
     static void WindowKeepsAvatar()
     {
         Avatar(); var first = root; var w = Open(); var selected = Selection.objects;
@@ -965,7 +1011,7 @@ public static class BodyStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
-        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
+        FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)

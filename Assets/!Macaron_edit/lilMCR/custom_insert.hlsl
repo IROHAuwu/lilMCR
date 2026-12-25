@@ -24,6 +24,12 @@
     #define LIL_GET_SUBTEX(tex,uv) McrApplyLayerTone(MCR_SAMPLE_LAYER(tex,uv), _MCR##tex##HSVG)
 #endif
 
+// Only an alpha that depends on the view distance reads the world position in the ShadowCaster pass: the Distance Fade of
+// Main 2nd / 3rd (kept here) and lilToon's own Distance Fade (lilToon then adds the position itself). Opaque has none.
+#if defined(LIL_PASS_SHADOWCASTER) && (LIL_RENDER == 0 || (!defined(LIL_FEATURE_MAIN2ND) && !defined(LIL_FEATURE_MAIN3RD)))
+    #undef LIL_V2F_FORCE_POSITION_WS
+#endif
+
 #include "mcr_world_capture_match.hlsl"
 #if defined(LIL_TESSELLATION) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #define LIL_TESSELLATION_INCLUDED
@@ -200,8 +206,9 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 // Black pixel light (the lilMCR PCSS light, or any light whose color is exactly 0) in lilToon's ForwardAdd pass
 //
 // The pass would add exactly nothing, but still rasterizes and shades every pixel.
-// The mesh is collapsed to one point in the vertex shader, so no pixel is drawn. Draw call, vertex work and the light's
-// shadow map stay. Only done where skipping the draw provably leaves the frame unchanged:
+// The vertex shader returns the empty output (every vertex on one point, as lilToon's Invisible does) before Skin Press,
+// Uzumore and the transforms, so no pixel is drawn. Draw call, skinning and the light's shadow map stay.
+// Only done where skipping the draw provably leaves the frame unchanged:
 //   - the light color is exactly 0 (lilToon's ForwardAdd output is then black),
 //   - color blending keeps the target for a black source on enabled channels (_ColorMask):
 //     RGB (bits 2..14) requires destination factor One and BlendOp Add / RevSub / Max;
@@ -257,7 +264,10 @@ bool Macaron_SkipBlackForwardAdd()
     return false;
 }
 #if !defined(LIL_TESSELLATION)
-#define LIL_CUSTOM_VERTEX_WS if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
+// lilToon's vert() uses this macro once: right after its Invisible return, with the output already set to zero.
+#undef LIL_INITIALIZE_VERTEX_OUTPUT_STEREO
+#define LIL_INITIALIZE_VERTEX_OUTPUT_STEREO(o) UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); [branch] if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) return LIL_V2F_OUT
+#define MCR_VERTEX_EARLY_RETURN
 #endif
 #elif defined(LIL_PASS_FORWARD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
@@ -278,9 +288,9 @@ static bool mcrFurShell = false;
 
 // Dedicated MCR_WORLD_CAPTURE writes packed depth/owner to the capture RT; forward passes skip it completely
 // so no forward/transparent/FakeShadow/Overlay pass can double-shade or pollute the capture RT.
-// Standard Forward/ForwardAdd passes already collapse vertices in LIL_CUSTOM_VERTEX_WS above; keeping clip(-1)
+// Standard Forward/ForwardAdd passes already drop the mesh in the vertex shader above; keeping clip(-1)
 // only for passes without vertex collapse avoids emitting a discard instruction that disables hardware Early-Z/Hi-Z.
-#if (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_CUSTOM_VERTEX_WS) && !defined(LIL_TESSELLATION)
+#if (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_CUSTOM_VERTEX_WS) && !defined(MCR_VERTEX_EARLY_RETURN) && !defined(LIL_TESSELLATION)
 #undef BEFORE_OUTPUT
 #define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(-1); }
 #endif
@@ -3894,6 +3904,7 @@ void Macaron_Adjust(inout lilFragData fd)
         // Fixed light direction for lilToon's shading (main light only; point / spot lights keep their own direction).
         // Avatar space as in MCR_LightDirView: x = right seen from the front, y = up, z = toward the front.
         float strength = saturate(_MCR_AdjLightStrength);
+        [branch]
         if(strength > 0.0001)
         {
             float yaw = radians(_MCR_AdjLightYaw);

@@ -8,7 +8,8 @@ using System.Collections.Generic;
 
 namespace Chromaloom
 {
-    public sealed class ColorRecipe : ScriptableObject
+    // The paint layers are stored in this asset: as text each pixel would take eight characters.
+    [PreferBinarySerialization] public sealed class ColorRecipe : ScriptableObject
     {
         public Material start;
         public Channel[] channels;
