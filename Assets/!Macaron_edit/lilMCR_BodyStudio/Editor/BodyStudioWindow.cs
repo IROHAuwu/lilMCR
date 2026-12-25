@@ -2481,7 +2481,7 @@ namespace lilMCR.BodyStudio
                     MessageType.Info);
 
                 EditorGUILayout.HelpBox(
-                    BodyStudioLocalization.T("重要提醒：遊戲內切換模式不支援動態更改非 Hips 骨骼長度（腿長／手長／軀幹長），VRChat 會以原始骨長覆寫 m_LocalPosition 並可能造成膝蓋／手肘折疊破圖。建議改用靜態模式，或僅切換粗細／胸／臀／整體身高。"),
+                    BodyStudioLocalization.T("重要提醒：遊戲內切換不能改變長度與關節位置（腿長、手長、軀幹、脖子、肩膀、手指），VRChat 會把關節固定在原本的位置，建置時這些數值會維持原樣。要改長度請關閉遊戲內切換。"),
                     MessageType.Warning);
 
                 if (!BodyStudioMenuIntegrator.IsModularAvatarAvailable)

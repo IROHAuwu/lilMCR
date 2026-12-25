@@ -218,6 +218,55 @@ namespace lilMCR.BodyStudio
             return clipsByStateIndex;
         }
 
+        /// <summary>
+        /// The Animator of a humanoid keeps the joints where the avatar has them, whatever a clip says. A length that only stretches
+        /// the mesh would push it past the next joint, so states of the in-game toggle leave out everything that moves a joint.
+        /// Changes the studio of the build copy.
+        /// </summary>
+        internal static void DropJointMoves(MacaronBodyStudio studio)
+        {
+            if (studio == null || studio.toggle == null || !studio.toggle.enabled || !BodyStudioMenuIntegrator.IsModularAvatarAvailable) return;
+            bool dropped = DropJointMoves(ref studio.main, ref studio.fine);
+            if (studio.toggle.presets != null)
+            {
+                foreach (BodyTogglePresetEntry preset in studio.toggle.presets)
+                    if (preset != null) dropped |= DropJointMoves(ref preset.main, ref preset.fine);
+            }
+            if (dropped)
+                Debug.LogWarning("[lilMCR Body Studio] The in-game toggle cannot change lengths and joint positions (legs, arms, torso, neck, shoulders, fingers): "
+                    + "they keep the original size. Turn the in-game toggle off to build them into the avatar.", studio);
+        }
+
+        private static bool DropJointMoves(ref BodyMainParams main, ref BodyFineParams fine)
+        {
+            BodyMainParams m = main, m0 = BodyMainParams.Default();
+            BodyFineParams f = fine, f0 = BodyFineParams.Default();
+            m.neckLength = m0.neckLength;
+            m.shoulderWidth = m0.shoulderWidth;
+            m.torsoLength = m0.torsoLength;
+            m.armLength = m0.armLength;
+            m.legLength = m0.legLength;
+            f.collarboneLength = f0.collarboneLength;
+            f.shoulderHeight = f0.shoulderHeight;
+            f.shoulderPosture = f0.shoulderPosture;
+            f.neckOffsetY = f0.neckOffsetY;
+            f.neckOffsetZ = f0.neckOffsetZ;
+            f.torsoPostureZ = f0.torsoPostureZ;
+            f.spineLength = f0.spineLength;
+            f.chestLength = f0.chestLength;
+            f.upperArmLength = f0.upperArmLength;
+            f.lowerArmLength = f0.lowerArmLength;
+            f.fingerLength = f0.fingerLength;
+            f.upperLegLength = f0.upperLegLength;
+            f.lowerLegLength = f0.lowerLegLength;
+            f.thighGap = f0.thighGap;
+            f.calfLengthRatio = f0.calfLengthRatio;
+            bool dropped = !m.Equals(main) || !f.Equals(fine);
+            main = m;
+            fine = f;
+            return dropped;
+        }
+
         private static List<StateSpec> BuildStateSpecs(MacaronBodyStudio studio, out bool isBinary)
         {
             var specs = new List<StateSpec>();
@@ -360,23 +409,6 @@ namespace lilMCR.BodyStudio
             Transform avatarTf = avatarRoot.transform;
             var states = new AnimatorState[specs.Count];
 
-            Animator toggleAnim = map?.Animator ?? avatarRoot.GetComponent<Animator>();
-            bool hasTranslationDoF = toggleAnim != null && toggleAnim.isHuman && toggleAnim.avatar != null
-                && toggleAnim.avatar.humanDescription.hasTranslationDoF;
-            HashSet<Transform> humanoidNonHips = null;
-            if (toggleAnim != null && toggleAnim.isHuman && !hasTranslationDoF && animatedPosition.Count > 0)
-            {
-                humanoidNonHips = new HashSet<Transform>();
-                for (int h = 0; h < (int)HumanBodyBones.LastBone; h++)
-                {
-                    var hb = (HumanBodyBones)h;
-                    if (hb == HumanBodyBones.Hips) continue;
-                    Transform ht = toggleAnim.GetBoneTransform(hb);
-                    if (ht != null) humanoidNonHips.Add(ht);
-                }
-            }
-            bool hasNonHipsHumanoidPosCurve = false;
-
             for (int s = 0; s < specs.Count; s++)
             {
                 var clip = new AnimationClip { name = ClipPrefix + s };
@@ -426,8 +458,6 @@ namespace lilMCR.BodyStudio
                     Vector3 finalP = baseP + deltaP;
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalPosition", finalP);
-                    if (s == 0 && humanoidNonHips != null && humanoidNonHips.Contains(b))
-                        hasNonHipsHumanoidPosCurve = true;
                 }
 
                 ctx.AssetSaver.SaveAsset(clip);
@@ -437,11 +467,6 @@ namespace lilMCR.BodyStudio
                 st.motion = clip;
                 st.writeDefaultValues = false;
                 states[s] = st;
-            }
-
-            if (hasNonHipsHumanoidPosCurve)
-            {
-                Debug.LogWarning("[lilMCR Body Studio] Toggle mode animates m_LocalPosition on non-Hips Humanoid bone(s) without hasTranslationDoF. VRChat Humanoid IK/retargeting may override leg/arm bone lengths when toggling at runtime; static (non-toggle) mode rebuilds the Humanoid Avatar skeleton cleanly.", studio);
             }
 
             if (isBinary)

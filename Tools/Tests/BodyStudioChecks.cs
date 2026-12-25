@@ -1086,12 +1086,14 @@ public static class BodyStudioChecks
             var sources = meshes.Select(r => r.sharedMesh).ToArray();
 
             studio.cloth.enabled = false; studio.protection.enableObliqueBoneScale = false;
+            // The Animator of a humanoid holds the joints: the toggle leaves the longer legs out.
             BodyMainParams Shape(float thigh, float leg)
             {
-                var m = BodyMainParams.Default(); m.thighThickness = SymmetricFloat.Create(thigh); m.legLength = SymmetricFloat.Create(leg); if (leg != 1) m.overallHeight = 1.1f; return m;
+                var m = BodyMainParams.Default(); m.thighThickness = SymmetricFloat.Create(thigh); m.legLength = SymmetricFloat.Create(leg); if (thigh > 1) m.overallHeight = 1.1f; return m;
             }
             BodyMainParams custom = Shape(1.5f, 1.2f), thin = Shape(.8f, 1);
             var shapes = multi ? new[] { BodyMainParams.Default(), thin, custom } : new[] { BodyMainParams.Default(), custom };
+            BodyMainParams Joints(BodyMainParams m) { m.legLength = SymmetricFloat.Create(1); return m; }
             UnityEditor.Animations.AnimatorController controller = null; var built = new List<GameObject>();
             GameObject Build(string name, BodyMainParams main, bool toggle)
             {
@@ -1117,7 +1119,7 @@ public static class BodyStudioChecks
             try
             {
                 if (switched) controller = Switch("A", "B", "C");
-                var still = shapes.Select((m, i) => Build("Static" + i, m, false)).ToArray();
+                var still = shapes.Select((m, i) => Build("Static" + i, Joints(m), false)).ToArray();
                 var live = Build("Live", custom, true);
                 var fx = live.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
                 var clips = fx.animationClips.Distinct().Where(c => c.name.StartsWith("BS_Toggle_State_")).OrderBy(c => c.name).ToArray();
@@ -1125,6 +1127,7 @@ public static class BodyStudioChecks
                 foreach (var clip in clips)
                     foreach (var binding in AnimationUtility.GetCurveBindings(clip))
                         Require(AnimationUtility.GetAnimatedObject(live, binding) != null, $"{which}: {clip.name} animates {binding.type.Name} {binding.propertyName} of {binding.path}, which is not there");
+                Require(!clips.SelectMany(AnimationUtility.GetCurveBindings).Any(b => b.propertyName.StartsWith("m_LocalPosition") && b.path.EndsWith("LowerLeg")), which + ": a clip moves a knee");
 
                 Require(Apart(Built(still[0], "Skin"), Built(still[shapes.Length - 1], "Skin")) > .05f, which + ": the custom shape is the same as the default");
                 // A humanoid pose would override the bones. The Animator still holds the pose from before the build: a fresh one instead.

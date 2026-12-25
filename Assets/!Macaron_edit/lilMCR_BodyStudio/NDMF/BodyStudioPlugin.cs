@@ -87,6 +87,7 @@ namespace lilMCR.BodyStudio
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var state = ctx.GetState<BodyStudioBuildState>();
             state.ActiveStudio = active;
+            BodyStudioToggleBaker.DropJointMoves(active);
             BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
             state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
             BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null, state.PreMaBoneMap);
