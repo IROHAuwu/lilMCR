@@ -536,6 +536,8 @@ public static class BodyStudioChecks
             r.sharedMesh.boneWeights = Enumerable.Repeat(bw, r.sharedMesh.vertexCount).ToArray();
             r.sharedMesh.bindposes = list.Select(b => b.worldToLocalMatrix * r.transform.localToWorldMatrix).ToArray();
             r.bones = list.ToArray();
+            // The next new asset would load the saved mesh again.
+            EditorUtility.SetDirty(r.sharedMesh); AssetDatabase.SaveAssetIfDirty(r.sharedMesh);
             return r;
         }
 
