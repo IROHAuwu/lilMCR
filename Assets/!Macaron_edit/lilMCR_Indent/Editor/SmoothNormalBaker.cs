@@ -152,7 +152,8 @@ namespace liltoon_MCR.Indent
             return size > 0f && size < SmallMesh ? PositionQuantizeScale / size : PositionQuantizeScale;
         }
 
-        public static Vector3[] ComputeWeldedSmoothNormals(Mesh mesh, Vector3[] vertices, Vector3[] fallbackNormals)
+        /// <param name="wanted">Null: all. The others get no normal, and a mesh that is only needed in one place takes less time.</param>
+        public static Vector3[] ComputeWeldedSmoothNormals(Mesh mesh, Vector3[] vertices, Vector3[] fallbackNormals, bool[] wanted = null)
         {
             int vertCount = vertices.Length;
             float scale = WeldScale(vertices);
@@ -163,6 +164,7 @@ namespace liltoon_MCR.Indent
 
             for (int i = 0; i < vertCount; i++)
             {
+                if (wanted != null && !wanted[i]) continue;
                 PosKey key = new PosKey(vertices[i], scale);
                 if (!buckets.TryGetValue(key, out int id))
                 {
@@ -173,8 +175,11 @@ namespace liltoon_MCR.Indent
                 }
                 bucketOfVertex[i] = id;
             }
+            // Their triangles count where they lie on a wanted one.
+            for (int i = 0; wanted != null && i < vertCount; i++)
+                if (!wanted[i]) bucketOfVertex[i] = buckets.TryGetValue(new PosKey(vertices[i], scale), out int id) ? id : -1;
 
-            int subMeshCount = mesh.subMeshCount;
+            int subMeshCount = buckets.Count > 0 ? mesh.subMeshCount : 0;
             for (int sm = 0; sm < subMeshCount; sm++)
             {
                 int[] tris = mesh.GetTriangles(sm);
@@ -187,6 +192,8 @@ namespace liltoon_MCR.Indent
                     int i2 = tris[t + 2];
                     if ((uint)i0 >= (uint)vertCount || (uint)i1 >= (uint)vertCount || (uint)i2 >= (uint)vertCount)
                         continue;
+                    int b0 = bucketOfVertex[i0], b1 = bucketOfVertex[i1], b2 = bucketOfVertex[i2];
+                    if (b0 < 0 && b1 < 0 && b2 < 0) continue;
 
                     Vector3 p0 = vertices[i0];
                     Vector3 p1 = vertices[i1];
@@ -216,18 +223,20 @@ namespace liltoon_MCR.Indent
 
                     void Add(int bucket, float angle)
                     {
+                        if (bucket < 0) return;
                         sums[bucket] += weightedFace * angle;
                         totals[bucket] += size * angle;
                     }
-                    Add(bucketOfVertex[i0], a0);
-                    Add(bucketOfVertex[i1], a1);
-                    Add(bucketOfVertex[i2], a2);
+                    Add(b0, a0);
+                    Add(b1, a1);
+                    Add(b2, a2);
                 }
             }
 
             var result = new Vector3[vertCount];
             for (int i = 0; i < vertCount; i++)
             {
+                if (wanted != null && !wanted[i]) continue;
                 Vector3 s = sums[bucketOfVertex[i]];
                 float length = s.magnitude;
                 // Compared with the triangles themselves: they may be a millimeter wide in a mesh made in any unit. Vector3.normalized

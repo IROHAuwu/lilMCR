@@ -1,6 +1,9 @@
 #if LILMCR_VRCSDK_AVATARS
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using liltoon_MCR;
 using UnityEngine;
 using VRC.SDK3.Dynamics.Contact.Components;
@@ -42,8 +45,17 @@ namespace liltoon_MCR.Indent
             public Matrix4x4 place;
             public int[] slots;             // the material of a vertex
             public bool[] used;             // the vertex is drawn by a material with the breast profile, and by no other
+            public bool[] wanted;           // and lies near a breast
             public bool worn;
             public int[] arms;              // not 0: the vertex goes with an arm. Null: none does
+        }
+
+        // What one thread needs to look for the layers above a place.
+        sealed class Search
+        {
+            public int[] seen;              // the last way that looked at a triangle, which lies in several cells
+            public int way;
+            public readonly List<Hit> hits = new List<Hit>();
         }
 
         struct Hit
@@ -199,57 +211,60 @@ namespace liltoon_MCR.Indent
             if (triangles.Count == 0) return result;
 
             var outward = new Outward(breasts, front.normalized, triangles);
-            var seen = new int[triangles.Count];    // the last way that looked at a triangle, which lies in several cells
-            int way = 0;
-            var hits = new List<Hit>();
+            // Every vertex looks for itself, so the order does not matter.
+            using (var searches = new ThreadLocal<Search>(() => new Search { seen = new int[triangles.Count] }))
             for (int i = 0; i < surfaces.Count; i++)
             {
                 Surface s = surfaces[i];
-                SmoothNormalBaker.Cover[] covers = null;
-                float[] depth = null;
-                int own = 0;        // the slot of the vertex
-                // The belly is not clothed by the breast over it, nor an armpit by its own folds. And what is worn does not lie
-                // under what is put away.
-                Predicate<Hit> clothes = h =>
-                {
-                    Triangle t = triangles[h.triangle];
-                    return t.renderer == i ? t.slot != own : !s.worn || surfaces[t.renderer].worn;
-                };
+                var asked = new List<int>();
                 for (int v = 0; v < s.points.Length; v++)
+                    if (s.wanted[v] && s.normals[v].sqrMagnitude >= 0.5f) asked.Add(v);
+                if (asked.Count == 0) continue;
+                var covers = new SmoothNormalBaker.Cover[s.points.Length];
+                var depth = new float[s.points.Length];
+                int renderer = i;
+                Matrix4x4 turn = s.place.transpose;
+                Parallel.ForEach(Partitioner.Create(0, asked.Count, 256), range =>
                 {
-                    if (!s.used[v] || !Inside(s.points[v], breasts)) continue;
-                    if (s.normals[v].sqrMagnitude < 0.5f) continue;
-                    Vector3 up = outward.Of(s.points[v], s.normals[v]);
-                    var cover = new SmoothNormalBaker.Cover
+                    Search search = searches.Value;
+                    int own = 0;        // the slot of the vertex
+                    // The belly is not clothed by the breast over it, nor an armpit by its own folds. And what is worn does not lie
+                    // under what is put away.
+                    Predicate<Hit> clothes = h =>
                     {
-                        turned = true,
-                        normal = SmoothNormalBaker.EncodeToTangentOctahedral(s.place.transpose.MultiplyVector(up), s.ownNormals[v],
-                            s.ownTangents != null ? s.ownTangents[v] : SmoothNormalBaker.NoTangent),
+                        Triangle t = triangles[h.triangle];
+                        return t.renderer == renderer ? t.slot != own : !s.worn || surfaces[t.renderer].worn;
                     };
-                    // An arm that hangs beside the chest does not cover it, and will be elsewhere the next moment.
-                    bool arm = s.arms != null && s.arms[v] != 0;
-                    Above(s.points[v], up, arm, Reach * scale, scale, triangles, grid, seen, ++way, hits);
-                    if (covers == null)
+                    for (int k = range.Item1; k < range.Item2; k++)
                     {
-                        covers = new SmoothNormalBaker.Cover[s.points.Length];
-                        depth = new float[s.points.Length];
-                    }
-                    if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
-                    own = s.slots[v];
-                    cover.bare = !hits.Exists(clothes);
-                    if (cover.bare)
-                    {
-                        // Too far to be pressed together, so the least there is will do.
-                        Above(s.points[v], up, arm, Far * scale, scale, triangles, grid, seen, ++way, hits);
-                        if (hits.Exists(clothes))
+                        int v = asked[k];
+                        Vector3 up = outward.Of(s.points[v], s.normals[v]);
+                        var cover = new SmoothNormalBaker.Cover
                         {
-                            cover.bare = false;
-                            depth[v] = Mathf.Max(depth[v], Step * scale);
+                            turned = true,
+                            normal = SmoothNormalBaker.EncodeToTangentOctahedral(turn.MultiplyVector(up), s.ownNormals[v],
+                                s.ownTangents != null ? s.ownTangents[v] : SmoothNormalBaker.NoTangent),
+                        };
+                        // An arm that hangs beside the chest does not cover it, and will be elsewhere the next moment.
+                        bool arm = s.arms != null && s.arms[v] != 0;
+                        List<Hit> hits = search.hits;
+                        Above(s.points[v], up, arm, Reach * scale, scale, triangles, grid, search);
+                        if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
+                        own = s.slots[v];
+                        cover.bare = !hits.Exists(clothes);
+                        if (cover.bare)
+                        {
+                            // Too far to be pressed together, so the least there is will do.
+                            Above(s.points[v], up, arm, Far * scale, scale, triangles, grid, search);
+                            if (hits.Exists(clothes))
+                            {
+                                cover.bare = false;
+                                depth[v] = Mathf.Max(depth[v], Step * scale);
+                            }
                         }
+                        covers[v] = cover;
                     }
-                    covers[v] = cover;
-                }
-                if (covers == null) continue;
+                });
                 Even(s, i, triangles, covers, depth);
                 for (int v = 0; v < covers.Length; v++)
                 {
@@ -329,8 +344,11 @@ namespace liltoon_MCR.Indent
         }
 
         static void Above(Vector3 from, Vector3 up, bool arm, float reach, float scale, List<Triangle> triangles,
-            Dictionary<Vector3Int, List<int>> grid, int[] seen, int way, List<Hit> hits)
+            Dictionary<Vector3Int, List<int>> grid, Search search)
         {
+            List<Hit> hits = search.hits;
+            int[] seen = search.seen;
+            int way = ++search.way;
             hits.Clear();
             Vector3 to = from + up * reach;
             Vector3Int least = Place(Vector3.Min(from, to), scale), most = Place(Vector3.Max(from, to), scale);
@@ -371,12 +389,9 @@ namespace liltoon_MCR.Indent
             Mesh mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
             if (mesh == null || mesh.vertexCount == 0 || mesh.subMeshCount == 0) return null;
             var s = new Surface { renderer = r, worn = r.enabled && r.gameObject.activeInHierarchy };
-            if (!Pose(r, mesh, s)) return null;
-            s.arms = SmoothNormalBaker.ComputeVertexHandSides(mesh, mesh.vertexCount, r as SkinnedMeshRenderer, animator, true);
-
-            s.used = new bool[s.points.Length];
-            s.slots = new int[s.points.Length];
-            var shared = new bool[s.points.Length];
+            s.used = new bool[mesh.vertexCount];
+            s.slots = new int[mesh.vertexCount];
+            var shared = new bool[mesh.vertexCount];
             var covers = new List<int>();
             var slots = new List<int>();        // of each triangle
             for (int i = 0; i < Mathf.Max(materials.Length, mesh.subMeshCount); i++)
@@ -398,6 +413,8 @@ namespace liltoon_MCR.Indent
             // Other materials would read the value as a normal.
             for (int v = 0; v < shared.Length; v++)
                 if (shared[v]) s.used[v] = false;
+            if (!Pose(r, mesh, s, breasts)) return null;
+            s.arms = SmoothNormalBaker.ComputeVertexHandSides(mesh, mesh.vertexCount, r as SkinnedMeshRenderer, animator, true);
 
             for (int t = 0; t + 2 < covers.Count; t += 3)
             {
@@ -433,7 +450,7 @@ namespace liltoon_MCR.Indent
         }
 
         // World space. The smooth normals are the ones the shader gets.
-        static bool Pose(Renderer r, Mesh mesh, Surface s)
+        static bool Pose(Renderer r, Mesh mesh, Surface s, List<Vector4> breasts)
         {
             Matrix4x4 place = r.transform.localToWorldMatrix;
             Mesh posed = mesh, made = null;
@@ -447,18 +464,20 @@ namespace liltoon_MCR.Indent
                 s.points = posed.vertices;
                 s.ownNormals = posed.normals;
                 s.ownTangents = posed.tangents;
-                s.normals = SmoothNormalBaker.ComputeWeldedSmoothNormals(posed, s.points, s.ownNormals);
+                // The numbers have to belong to the vertices of the mesh that is written later.
+                if (s.points.Length != mesh.vertexCount || s.ownNormals.Length != s.points.Length) return false;
+                s.wanted = new bool[s.points.Length];
+                for (int v = 0; v < s.points.Length; v++) s.wanted[v] = s.used[v] && Inside(place.MultiplyPoint3x4(s.points[v]), breasts);
+                s.normals = SmoothNormalBaker.ComputeWeldedSmoothNormals(posed, s.points, s.ownNormals, s.wanted);
             }
             finally { if (made != null) UnityEngine.Object.DestroyImmediate(made); }
-            // The numbers have to belong to the vertices of the mesh that is written later.
-            if (s.points.Length != mesh.vertexCount || s.ownNormals.Length != s.points.Length) return false;
             if (s.ownTangents.Length != s.points.Length) s.ownTangents = null;
             s.place = place;
             Matrix4x4 turn = place.inverse.transpose;
             bool mirrored = place.determinant < 0f;
             for (int v = 0; v < s.points.Length; v++)
             {
-                s.normals[v] = turn.MultiplyVector(s.normals[v]).normalized;
+                if (s.wanted[v]) s.normals[v] = turn.MultiplyVector(s.normals[v]).normalized;
                 s.points[v] = place.MultiplyPoint3x4(s.points[v]);
             }
             return !mirrored;

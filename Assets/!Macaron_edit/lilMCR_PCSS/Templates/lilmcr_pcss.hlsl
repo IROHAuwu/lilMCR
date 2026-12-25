@@ -1188,7 +1188,7 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
         lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);   // same transform as lilToon's passes
         o.positionCS = p.positionCS;
         o.positionWS = p.positionWS;
-    #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FUR)
         MCR_INDENT_STEP_CS(o.positionCS, p.positionWS, input.uv6)
     #endif
         o.normalWS = lilTransformNormalOStoWS(input.normalOS, true);
@@ -1334,9 +1334,6 @@ float3 LMP_CalcPatchEdgeFactors(float3 posWS0, float3 posWS1, float3 posWS2, flo
         }
     }
 
-    MCR_INDENT_EDGE(pMax.x, e0A, e0B)
-    MCR_INDENT_EDGE(pMax.y, e1A, e1B)
-    MCR_INDENT_EDGE(pMax.z, e2A, e2B)
     float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
     float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
     float3 fullFactors = clamp(float3(len0, len1, len2) / targetEdge, 1.0, maxFactor);
@@ -1524,7 +1521,7 @@ lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpTessAppdat
     int interpHand = (interpHandF > 0.5) ? 1 : ((interpHandF < -0.5) ? -1 : 0);
     #if defined(_MCR_INDENT_BREAST_ON)
         LIL_TRI_INTERPOLATION(input, output, bary, uv6);
-        MCR_INDENT_UV6_TRI(output.uv6.y, input[0].uv6.y, input[1].uv6.y, input[2].uv6.y, bary)
+        MCR_INDENT_UV6_TRI(output.uv6.y, input[0].uv6, input[1].uv6, input[2].uv6, bary)
     #endif
     return lmpVertImpl(output, true, interpSmoothOS, interpHand);
 #else

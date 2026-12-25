@@ -28,6 +28,30 @@ namespace lilMCR.SoftPhysics
             public float far;
         }
 
+        // One of VRChat's arrays.
+        sealed class Marks
+        {
+            public readonly Matrix4x4[] places = new Matrix4x4[Most + 1];
+            public readonly Vector4[] data = new Vector4[Most + 1];
+
+            public void Put(int i, Matrix4x4 place, int tags)
+            {
+                places[i] = place;
+                data[i] = new Vector4(Bits(Player), Bits(tags), 0f, 0f);
+            }
+
+            public void Finish(int count, Matrix4x4 self)
+            {
+                for (int i = count; i < Most; i++)
+                {
+                    places[i] = Matrix4x4.identity;
+                    data[i] = Vector4.zero;
+                }
+                places[Self] = self;
+                data[Self] = new Vector4(Bits(Player), Bits(count), 0f, 0f);
+            }
+        }
+
         static readonly int HandPlaces = Shader.PropertyToID("_VRChatContact_Transforms_MCR_Indent"), HandData = Shader.PropertyToID("_VRChatContact_Data_MCR_Indent");
         static readonly int PairPlaces = Shader.PropertyToID("_VRChatContact_Transforms_" + MacaronBreastPress.Parameter), PairData = Shader.PropertyToID("_VRChatContact_Data_" + MacaronBreastPress.Parameter);
 
@@ -35,8 +59,7 @@ namespace lilMCR.SoftPhysics
         readonly List<Renderer> renderers = new List<Renderer>();
         readonly List<KeyValuePair<Transform, int>> senders = new List<KeyValuePair<Transform, int>>();
         readonly List<Part> found = new List<Part>();
-        readonly Matrix4x4[] places = new Matrix4x4[Most + 1];
-        readonly Vector4[] data = new Vector4[Most + 1];
+        readonly Marks pair = new Marks(), hands = new Marks();
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         bool arms = true;
         readonly Transform chest;           // what both breasts hang on
@@ -122,9 +145,8 @@ namespace lilMCR.SoftPhysics
             if (renderers.Count == 0) return;
             int marks = 0;
             foreach (KeyValuePair<Transform, int> s in senders)
-                if (arms || s.Value != Arm) Put(marks++, s.Key.localToWorldMatrix, s.Value);
-            Finish(marks, chest.localToWorldMatrix * middle);
-            foreach (Renderer r in renderers) Write(r, PairPlaces, PairData);
+                if (arms || s.Value != Arm) pair.Put(marks++, s.Key.localToWorldMatrix, s.Value);
+            pair.Finish(marks, chest.localToWorldMatrix * middle);
 
             // Two hands have ten parts and the material takes eight: the ones closest to the breasts, as in game.
             found.Clear();
@@ -142,10 +164,19 @@ namespace lilMCR.SoftPhysics
                 Vector3 size = palm ? Vector3.one * round : new Vector3(round, round + half / unit, round);
                 int tags = palm ? Hand | (right ? HandR : HandL) : Finger | (right ? FingerR : FingerL);
                 Quaternion turn = half > 1e-6f ? Quaternion.FromToRotation(Vector3.up, line) : Quaternion.identity;
-                Put(i, Matrix4x4.TRS(0.5f * (bar.a + bar.b), turn, size), tags);
+                hands.Put(i, Matrix4x4.TRS(0.5f * (bar.a + bar.b), turn, size), tags);
             }
-            Finish(n, avatar.localToWorldMatrix);
-            foreach (Renderer r in renderers) Write(r, HandPlaces, HandData);
+            hands.Finish(n, avatar.localToWorldMatrix);
+            foreach (Renderer r in renderers)
+            {
+                if (r == null) continue;
+                r.GetPropertyBlock(block);
+                block.SetMatrixArray(PairPlaces, pair.places);
+                block.SetVectorArray(PairData, pair.data);
+                block.SetMatrixArray(HandPlaces, hands.places);
+                block.SetVectorArray(HandData, hands.data);
+                r.SetPropertyBlock(block);
+            }
         }
 
         float Far(Vector3 p)
@@ -154,32 +185,6 @@ namespace lilMCR.SoftPhysics
             foreach (KeyValuePair<Transform, int> s in senders)
                 if (s.Value != Arm) best = Mathf.Min(best, (s.Key.position - p).magnitude);
             return best;
-        }
-
-        void Put(int i, Matrix4x4 place, int tags)
-        {
-            places[i] = place;
-            data[i] = new Vector4(Bits(Player), Bits(tags), 0f, 0f);
-        }
-
-        void Finish(int count, Matrix4x4 self)
-        {
-            for (int i = count; i < Most; i++)
-            {
-                places[i] = Matrix4x4.identity;
-                data[i] = Vector4.zero;
-            }
-            places[Self] = self;
-            data[Self] = new Vector4(Bits(Player), Bits(count), 0f, 0f);
-        }
-
-        void Write(Renderer r, int placesId, int dataId)
-        {
-            if (r == null) return;
-            r.GetPropertyBlock(block);
-            block.SetMatrixArray(placesId, places);
-            block.SetVectorArray(dataId, data);
-            r.SetPropertyBlock(block);
         }
 
         static float Bits(int value) { return BitConverter.Int32BitsToSingle(value); }

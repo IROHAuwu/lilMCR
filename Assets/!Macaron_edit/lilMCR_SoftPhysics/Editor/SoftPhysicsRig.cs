@@ -29,15 +29,25 @@ namespace lilMCR.SoftPhysics
     {
         /// <param name="isAnimated">Any property of the PhysBone is animated.</param>
         /// <param name="isTuned">The same without its checkbox.</param>
-        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isTuned, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
+        /// <param name="isRead">Something on the avatar uses what a PhysBone with this parameter name reports.</param>
+        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isTuned, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated,
+            Func<string, bool> isRead)
         {
+            List<VRCPhysBoneBase> unused = LeaveOut(plan, isSwitched);
             var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning), sag = plan.Flows(plan.quality) ? SoftSwing.Sag(plan.tuning) : 0f };
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, list == plan.left.own ? "_L" : list == plan.right.own ? "_R" : "", isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
             // The preview's slider can bring the arms in later.
             List<VRCPhysBoneColliderBase> arms = plan.ArmsPush || (plan.range.HasValue && plan.quality >= SoftQuality.Ultra) ? AddArms(plan, result) : null;
-            result.leftParameter = ApplySide(plan, plan.left, arms, isSwitched, result);
-            result.rightParameter = ApplySide(plan, plan.right, arms, isSwitched, result);
+            result.leftParameter = ApplySide(plan, plan.left, arms, isSwitched, isRead, result);
+            result.rightParameter = ApplySide(plan, plan.right, arms, isSwitched, isRead, result);
+            // With one name for both, each side would show how far the other one is pressed.
+            if (result.rightParameter != null && result.rightParameter == result.leftParameter && !isRead(result.leftParameter))
+            {
+                foreach (VRCPhysBoneBase pb in plan.right.own)
+                    if (pb.parameter == result.rightParameter) pb.parameter += "_R";
+                result.rightParameter += "_R";
+            }
             Meet(plan, result);
             foreach (VRCPhysBoneBase pb in plan.both)
             {
@@ -62,8 +72,56 @@ namespace lilMCR.SoftPhysics
                     result.switchable.Add(pb);
                 }
             foreach (VRCPhysBoneBase pb in result.switchable) pb.resetWhenDisabled = true;
+            // What was added below the bones is not theirs to move, and VRChat ranks a chain by its length even when it is off.
+            unused.AddRange(plan.both);
+            foreach (VRCPhysBoneBase pb in unused)
+                foreach (Transform t in pb.GetRootTransform().GetComponentsInChildren<Transform>(true))
+                    if (t.name.StartsWith("MCR_Soft", StringComparison.Ordinal) && !t.parent.name.StartsWith("MCR_Soft", StringComparison.Ordinal) && (pb.ignoreTransforms == null || !pb.ignoreTransforms.Contains(t))) Ignore(pb, t);
             if (plan.Flows(plan.quality)) result.sensor = AddSensor(plan, result);
             return result;
+        }
+
+        // A chain that was replaced by another one and left on the avatar, switched off. Waking it as well would move the same bones
+        // twice.
+        static List<VRCPhysBoneBase> LeaveOut(SoftPlan plan, Func<Component, bool> isSwitched)
+        {
+            var unused = new List<VRCPhysBoneBase>();
+            bool Unused(List<VRCPhysBoneBase> list) { return SoftPlan.Asleep(list) && !list.Exists(pb => isSwitched(pb)); }
+            void Drop(List<VRCPhysBoneBase> list) { unused.AddRange(list); list.Clear(); }
+            if (plan.both.Count == 0 || plan.left.own.Count + plan.right.own.Count == 0) return unused;
+            if (Unused(plan.both)) Drop(plan.both);
+            else if (!SoftPlan.Asleep(plan.both))
+                foreach (SoftSidePlan side in new[] { plan.left, plan.right })
+                    if (Unused(side.own)) Drop(side.own);
+            return unused;
+        }
+
+        /// <summary>
+        /// An animation reaches only the first PhysBone of an object. The others get an object of their own, so the motion switch
+        /// does not act on somebody else's.
+        /// </summary>
+        public static void Separate(SoftPlan plan, SoftRigResult result, Func<Component, bool> isSwitched)
+        {
+            Transform avatar = plan.animator.transform;
+            int made = 0;
+            for (int i = 0; i < result.switchable.Count; i++)
+            {
+                VRCPhysBoneBase pb = result.switchable[i];
+                if (pb.GetComponent(pb.GetType()) == pb) continue;
+                // A new object below a chain would become part of it. On the chest it would miss what switches the old one.
+                bool inChain = Array.Exists(avatar.GetComponentsInChildren<VRCPhysBoneBase>(true), b => pb.transform.IsChildOf(b.GetRootTransform()));
+                if (inChain && isSwitched(pb)) continue;
+                var own = new GameObject("MCR_SoftMotion" + ++made);
+                own.transform.SetParent(inChain ? plan.chest : pb.transform, false);
+                var copy = own.AddComponent<VRCPhysBone>();
+                Transform root = pb.GetRootTransform();
+                EditorUtility.CopySerialized(pb, copy);
+                copy.rootTransform = root;
+                result.switchable[i] = copy;
+                foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both })
+                    if (list.IndexOf(pb) is int at && at >= 0) list[at] = copy;
+                UnityEngine.Object.DestroyImmediate(pb);
+            }
         }
 
         // Some avatars ship with the breast PhysBones switched off, some of them until a size menu is used. Whoever adds Soft
@@ -121,7 +179,7 @@ namespace lilMCR.SoftPhysics
             plan.both.Clear();
         }
 
-        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, Func<Component, bool> isSwitched, SoftRigResult result)
+        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, Func<Component, bool> isSwitched, Func<string, bool> isRead, SoftRigResult result)
         {
             if (plan.both.Count > 0 && side.own.Count == 0) return null;
             if (side.own.Count == 0)
@@ -172,6 +230,7 @@ namespace lilMCR.SoftPhysics
             {
                 if (string.IsNullOrEmpty(pb.parameter) && (lead == null || pb == lead)) pb.parameter = name;
                 else if (lead != null && pb != lead && pb.parameter == name) pb.parameter = "";
+                else if (lead == null && pb.parameter != name && !isRead(pb.parameter)) pb.parameter = name;
             }
             return name;
         }
@@ -190,7 +249,7 @@ namespace lilMCR.SoftPhysics
             pb.gravityFalloff = 1f;     // no sag at rest: the model already stands in gravity
             pb.pullCurve = pb.springCurve = pb.immobileCurve = pb.gravityCurve = pb.gravityFalloffCurve = new AnimationCurve();
             if (pb.colliders != null)
-                pb.colliders.RemoveAll(c => c == null || plan.walls.Contains(c) || plan.Replaced(c));
+                pb.colliders.RemoveAll(c => c == null || plan.walls.Contains(c) && !plan.both.Contains(pb) || plan.Replaced(c));       // one that could not be split keeps its own feel
             if (arms != null) Collide(pb, arms);
         }
 

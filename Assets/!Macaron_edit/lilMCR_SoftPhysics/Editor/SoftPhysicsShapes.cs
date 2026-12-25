@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace lilMCR.SoftPhysics
 {
@@ -85,8 +89,31 @@ namespace lilMCR.SoftPhysics
             }
             s.world = ShapedVertices(r, mesh, s);
             for (int v = 0; v < n; v++)
-                if (s.matrix[v] != Matrix4x4.zero) s.world[v] = s.matrix[v].MultiplyPoint3x4(s.world[v]);
+                if (s.Placed(v)) s.world[v] = s.matrix[v].MultiplyPoint3x4(s.world[v]);
             return s;
+        }
+
+        /// <summary>False for a vertex without any bone that is still there: nobody knows where it is.</summary>
+        internal bool Placed(int v) { return matrix[v] != Matrix4x4.zero; }
+
+        /// <summary>Unity takes no weights at all when a single vertex hangs on nothing, as loose ones may. Those get the first bone.</summary>
+        internal static void Write(Mesh mesh, byte[] counts, List<BoneWeight1> weights)
+        {
+            if (Array.IndexOf(counts, (byte)0) >= 0)
+            {
+                var all = new List<BoneWeight1>(weights.Count + counts.Length);
+                counts = (byte[])counts.Clone();
+                for (int v = 0, at = 0; v < counts.Length; v++)
+                {
+                    if (counts[v] == 0) { all.Add(new BoneWeight1 { boneIndex = 0, weight = 1f }); counts[v] = 1; continue; }
+                    for (int c = counts[v]; c > 0; c--) all.Add(weights[at++]);
+                }
+                weights = all;
+            }
+            var array = new NativeArray<BoneWeight1>(weights.ToArray(), Allocator.Temp);
+            var perVertex = new NativeArray<byte>(counts, Allocator.Temp);
+            try { mesh.SetBoneWeights(perVertex, array); }
+            finally { perVertex.Dispose(); array.Dispose(); }
         }
 
         // Mesh vertices with the renderer's current shape keys applied (a body slider set in the scene moves the skin).
@@ -198,8 +225,14 @@ namespace lilMCR.SoftPhysics
             Vector4[] tangents = source.tangents;
             bool hasN = normals.Length == n, hasT = tangents.Length == n;
             // World vector -> mesh vector: positions and tangents use M^-1, normals M^T.
-            var inverse = new Matrix4x4[hit.Count];
-            for (int i = 0; i < hit.Count; i++) inverse[i] = Linear(skin.matrix[hit[i]]).inverse;
+            var spaces = new Space[hit.Count];
+            Quaternion turned = frame.rotation, back = Quaternion.Inverse(turned);
+            for (int i = 0; i < spaces.Length; i++)
+            {
+                Matrix4x4 m = Linear(skin.matrix[hit[i]]), inverse = m.inverse;
+                spaces[i] = new Space { inverse = inverse, transposed = m.transpose, inverseTransposed = inverse.transpose };
+            }
+            var moved = new float[hit.Count];       // squared
 
             Mesh result = null;
             var dv = new Vector3[n];
@@ -214,20 +247,20 @@ namespace lilMCR.SoftPhysics
                     amount = Mathf.Max(amount, 0.25f * most);
                     gain = most / amount;
                 }
-                for (int i = 0; i < hit.Count; i++)
+                Parallel.For(0, spaces.Length, i =>
                 {
                     int v = hit[i];
                     float w = Follow(skin.torso[v]);
                     Vector3 d = field.Unit(shape, local[v]) * (amount * w);
-                    largest = Mathf.Max(largest, d.sqrMagnitude);
-                    dv[v] = inverse[i].MultiplyVector(frame.rotation * d) * gain;
-                    if (!hasN && !hasT) continue;
+                    moved[i] = d.sqrMagnitude;
+                    dv[v] = spaces[i].inverse.MultiplyVector(turned * d) * gain;
+                    if (!hasN && !hasT) return;
                     field.UnitJacobian(shape, local[v], out Vector3 jx, out Vector3 jy, out Vector3 jz);
                     jx *= amount * w; jy *= amount * w; jz *= amount * w;
-                    Matrix4x4 m = skin.matrix[v];
-                    if (hasN) dn[v] = NormalDelta(normals[v], m, inverse[i], frame.rotation, jx, jy, jz) * gain;
-                    if (hasT) dt[v] = TangentDelta(tangents[v], m, inverse[i], frame.rotation, jx, jy, jz) * gain;
-                }
+                    if (hasN) dn[v] = NormalDelta(normals[v], spaces[i], turned, back, jx, jy, jz) * gain;
+                    if (hasT) dt[v] = TangentDelta(tangents[v], skin.matrix[v], spaces[i], turned, back, jx, jy, jz) * gain;
+                });
+                foreach (float m in moved) largest = Mathf.Max(largest, m);
                 if (largest < MinimumMove * MinimumMove) continue;
                 if (result == null)
                 {
@@ -242,6 +275,12 @@ namespace lilMCR.SoftPhysics
             return result;
         }
 
+        // Directions between the mesh and the world at one vertex.
+        struct Space
+        {
+            public Matrix4x4 inverse, transposed, inverseTransposed;
+        }
+
         static Matrix4x4 Linear(Matrix4x4 m)
         {
             m.m03 = m.m13 = m.m23 = 0f;
@@ -250,22 +289,22 @@ namespace lilMCR.SoftPhysics
             return m;
         }
 
-        static Vector3 NormalDelta(Vector3 normal, Matrix4x4 m, Matrix4x4 inverse, Quaternion frame, Vector3 jx, Vector3 jy, Vector3 jz)
+        static Vector3 NormalDelta(Vector3 normal, in Space space, Quaternion frame, Quaternion toFrame, Vector3 jx, Vector3 jy, Vector3 jz)
         {
-            Vector3 nw = Quaternion.Inverse(frame) * inverse.transpose.MultiplyVector(normal);
+            Vector3 nw = toFrame * space.inverseTransposed.MultiplyVector(normal);
             // Cofactors of I + J give the direction of its inverse transpose without a division.
             Vector3 a = new Vector3(1f + jx.x, jx.y, jx.z), b = new Vector3(jy.x, 1f + jy.y, jy.z), c = new Vector3(jz.x, jz.y, 1f + jz.z);
             Vector3 bent = Vector3.Cross(b, c) * nw.x + Vector3.Cross(c, a) * nw.y + Vector3.Cross(a, b) * nw.z;
-            Vector3 back = Linear(m).transpose.MultiplyVector(frame * bent);
+            Vector3 back = space.transposed.MultiplyVector(frame * bent);
             float len = back.magnitude;
             return len > 1e-12f ? back / len * normal.magnitude - normal : Vector3.zero;
         }
 
-        static Vector3 TangentDelta(Vector4 tangent, Matrix4x4 m, Matrix4x4 inverse, Quaternion frame, Vector3 jx, Vector3 jy, Vector3 jz)
+        static Vector3 TangentDelta(Vector4 tangent, Matrix4x4 m, in Space space, Quaternion frame, Quaternion toFrame, Vector3 jx, Vector3 jy, Vector3 jz)
         {
             var t = new Vector3(tangent.x, tangent.y, tangent.z);
-            Vector3 tw = Quaternion.Inverse(frame) * m.MultiplyVector(t);
-            Vector3 back = inverse.MultiplyVector(frame * (tw + jx * tw.x + jy * tw.y + jz * tw.z));
+            Vector3 tw = toFrame * m.MultiplyVector(t);
+            Vector3 back = space.inverse.MultiplyVector(frame * (tw + jx * tw.x + jy * tw.y + jz * tw.z));
             float len = back.magnitude;
             return len > 1e-12f ? back / len * t.magnitude - t : Vector3.zero;
         }

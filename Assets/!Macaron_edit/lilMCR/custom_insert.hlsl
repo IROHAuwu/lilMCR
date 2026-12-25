@@ -181,7 +181,8 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
     #define MCR_INDENT_OS_CALL
 #endif
 
-#if defined(_MCR_INDENT_ON) && defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW)
+// Fur draws its skin with a vertex shader of its own, which does not step back: its depth must not either.
+#if defined(_MCR_INDENT_ON) && defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_FUR)
     #define MCR_INDENT_DEPTH_STEP(positionOS) MCR_INDENT_STEP_OS(positionOS, input.uv6)
 #else
     #define MCR_INDENT_DEPTH_STEP(positionOS)

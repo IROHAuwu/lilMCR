@@ -55,9 +55,9 @@ public static class SoftPhysicsChecks
         // Until a variant is compiled Unity draws a stand-in, which is not what the tests read back.
         bool async = ShaderUtil.allowAsyncCompilation;
         ShaderUtil.allowAsyncCompilation = false;
-        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
+        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, OtherRigs, SideParameters, MotionSwitchOfOneObject, MenuGoesWithTheRig, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
-            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, ClosedPreviewLeavesNothing, PreviewKeepsRunning, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
             SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, CoveredSkinStepsBack, SettingsShowAtOnce, RingsTurnOneAxis })
         {
             try { test(); }
@@ -503,7 +503,7 @@ public static class SoftPhysicsChecks
 
     static object Plan(Fixture f)
     {
-        return PlanType.GetMethod("Create", Any).Invoke(null, new object[] { f.root, f.settings });
+        return PlanType.GetMethod("Create", Any).Invoke(null, new object[] { f.root, f.settings, false });
     }
 
     static Vector3[] Posed(SkinnedMeshRenderer r, Transform space, Vector3 g, float a, float b)
@@ -775,6 +775,7 @@ public static class SoftPhysicsChecks
         MethodInfo fits = CostType.GetMethod("Fits", Any, null, new[] { typeof(int), typeof(int), typeof(int), typeof(int) }, null);
         bool Fits(int now, int add) { return (bool)fits.Invoke(null, new object[] { now, add, 16, 32 }); }
         Check("limits", Fits(10, 6) && !Fits(10, 7) && !Fits(16, 1) && Fits(17, 15) && !Fits(17, 16) && Fits(33, 40) && Fits(16, 0));
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64) return;      // the numbers below are a PC's
         foreach ((int bones, string want) in new[] { (0, "Ultra"), (13, "Ultra"), (14, "Medium"), (20, "Ultra"), (30, "Medium"), (60, "Ultra") })
             using (var f = new Fixture(true))
             {
@@ -799,10 +800,10 @@ public static class SoftPhysicsChecks
     static void CostIsWhatTheSdkCounts()
     {
         foreach (SoftQuality q in new[] { SoftQuality.Low, SoftQuality.Medium, SoftQuality.High, SoftQuality.Ultra })
-            for (int mode = 0; mode < 7; mode++)
+            for (int mode = 0; mode < 12; mode++)
                 using (var f = new Fixture(mode > 0 && mode != 3))
                 {
-                    if (mode == 1 || mode >= 5) f.Arms("Arms", 0.045f, 0.03f, 0f);
+                    if (mode == 1 || mode == 5 || mode == 6) f.Arms("Arms", 0.045f, 0.03f, 0f);
                     if (mode == 2)      // a long chain with colliders of its own
                     {
                         foreach (Transform t in new[] { f.left, f.right })
@@ -812,20 +813,31 @@ public static class SoftPhysicsChecks
                             t.GetComponent<VRCPhysBone>().colliders = new List<VRCPhysBoneColliderBase> { ArmCollider(f, "LeftHand", Vector3.zero, 0.02f, 0.1f), null };
                         }
                     }
-                    if (mode == 3)      // one PhysBone for both
+                    if (mode == 3 || mode >= 7)     // one PhysBone for both
                     {
                         Transform parent = new GameObject("Breast").transform;
                         parent.SetParent(f.chest, false);
                         f.left.SetParent(parent, true);
                         f.right.SetParent(parent, true);
-                        parent.gameObject.AddComponent<VRCPhysBone>().rootTransform = parent;
+                        var one = parent.gameObject.AddComponent<VRCPhysBone>();
+                        one.rootTransform = parent;
+                        if (mode >= 7)      // next to one a side. Off are: 7, 8 the shared one, 9, 10 the others, 11 the left one
+                        {
+                            typeof(VRCPhysBoneBase).GetField("ignoreOtherPhysBones")?.SetValue(one, false);
+                            one.enabled = mode >= 9;
+                            if (mode >= 9) f.left.GetComponent<VRCPhysBone>().enabled = false;
+                            if (mode == 9) f.right.GetComponent<VRCPhysBone>().enabled = false;
+                            if (mode == 8 || mode == 10) Object.DestroyImmediate(f.right.GetComponent<VRCPhysBone>());
+                        }
                     }
                     if (mode == 4) f.settings.sliders.spread = 0f;
-                    if (mode >= 5) f.left.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
+                    if (mode == 5 || mode == 6) f.left.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
                     if (mode == 6) f.right.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
                     f.settings.quality = q;
                     int[] now = Counted(f.root), want = Cost(Get(Plan(f), "add")), got = Counted(f.Build()).Zip(now, (a, b) => a - b).ToArray();
-                    Check($"cost {q} {mode}: planned {string.Join(" ", want)}, counted {string.Join(" ", got)}", want.SequenceEqual(got));
+                    Check($"cost {q} {mode}: planned {string.Join(" ", want)}, counted {string.Join(" ", got)}", want.SequenceEqual(got)
+                        // A chain that stays in one piece may branch at its root. Its collision checks are then estimated, never too low.
+                        || (mode == 11 && want[3] >= got[3] && want.Where((_, i) => i != 3).SequenceEqual(got.Where((_, i) => i != 3))));
                 }
     }
 
@@ -976,6 +988,171 @@ public static class SoftPhysicsChecks
             GameObject built = f.Build();
             Check("nothing added", built.GetComponentsInChildren<VRCPhysBoneBase>(true).Length == 1 && built.GetComponentsInChildren<ContactBase>(true).Length == 0
                 && built.GetComponentsInChildren<SkinnedMeshRenderer>(true).All(r => r.sharedMesh.blendShapeCount == 0));
+        }
+    }
+
+    static void OtherRigs()
+    {
+        // Left and right chosen by someone who faces the avatar.
+        using (var f = new Fixture(true))
+        {
+            f.settings.leftBone = f.right;
+            f.settings.rightBone = f.left;
+            object plan = Plan(f);
+            Check("sides go by the place", Get(Get(plan, "left"), "top") as Transform == f.left && Get(Get(plan, "right"), "top") as Transform == f.right);
+            Check("the setting is left alone", f.settings.leftBone == f.right);
+        }
+        // Something in the middle hangs on one of them.
+        foreach (float x in new[] { 0f, 0.005f })
+            using (var f = new Fixture(true))
+            {
+                Transform pendant = new GameObject("Pendant").transform;
+                pendant.SetParent(f.left, false);
+                pendant.position = f.chest.TransformPoint(x, 0.05f, 0.12f);
+                object plan = Plan(f);
+                Check($"a pendant at {x} is no other side: {Get(plan, "issue")}", Get(Get(plan, "left"), "top") as Transform == f.left);
+            }
+        // One bone for both, a little beside the middle.
+        using (var f = new Fixture(true))
+        {
+            Transform both = new GameObject("Breast").transform;
+            both.SetParent(f.chest, false);
+            both.localPosition = new Vector3(-0.002f, 0.05f, 0f);
+            f.left.SetParent(both, true);
+            f.right.SetParent(both, true);
+            object plan = Plan(f);
+            Check("a bone for both is no side", Get(Get(plan, "left"), "top") as Transform == f.left && Get(Get(plan, "right"), "top") as Transform == f.right);
+        }
+        // What is marked as editor only is gone at upload.
+        using (var f = new Fixture(true))
+        {
+            var mixed = new GameObject("Old") { tag = "EditorOnly" };
+            mixed.transform.SetParent(f.root.transform, false);
+            mixed.AddComponent<VRCPhysBone>().rootTransform = f.chest;
+            Check($"editor only parts do not count: {Get(Plan(f), "issue")}", (bool)PlanType.GetProperty("Ok", Any).GetValue(Plan(f)));
+        }
+        using (var f = new Fixture(true))
+        {
+            var folder = f.Own(new GameObject("Avatars") { tag = "EditorOnly" });
+            f.root.transform.SetParent(folder.transform, true);
+            Check($"a folder above the avatar is no part of it: {Get(Plan(f), "issue")}", (bool)PlanType.GetProperty("Ok", Any).GetValue(Plan(f)));
+            f.root.transform.SetParent(null, true);
+        }
+        // A chain for both that was replaced by one a side and left there, and the other way round.
+        foreach (bool shared in new[] { false, true })
+            using (var f = new Fixture(true))
+            {
+                Transform both = new GameObject("Breast").transform;
+                both.SetParent(f.chest, false);
+                f.left.SetParent(both, true);
+                f.right.SetParent(both, true);
+                var one = both.gameObject.AddComponent<VRCPhysBone>();
+                one.rootTransform = both;
+                one.enabled = shared;
+                typeof(VRCPhysBoneBase).GetField("ignoreOtherPhysBones")?.SetValue(one, false);     // as made with an older SDK, where it moves the sides as well
+                if (shared) foreach (Transform t in new[] { f.left, f.right }) t.GetComponent<VRCPhysBone>().enabled = false;
+                GameObject built = f.Build();
+                Check($"shared {shared}: one chain a side", new[] { "Breast_L", "Breast_R" }.All(side => Swinging(built, side).Count(b => b.isActiveAndEnabled) == 1));
+                string on = string.Join(", ", built.GetComponentsInChildren<VRCPhysBoneBase>().Where(b => b.enabled).Select(b => b.name + ">" + b.GetRootTransform().name));
+                Check($"shared {shared}: none for both, {on}", built.GetComponentsInChildren<VRCPhysBoneBase>().All(b => !b.enabled || b.GetRootTransform().name != "Breast"));
+            }
+        // The one for both brings a collider in the chest along, also with old ones a side that are switched off.
+        foreach (bool old in new[] { false, true })
+            using (var f = new Fixture(old))
+            {
+                Transform both = new GameObject("Breast").transform;
+                both.SetParent(f.chest, false);
+                f.left.SetParent(both, true);
+                f.right.SetParent(both, true);
+                var wall = f.chest.gameObject.AddComponent<VRCPhysBoneCollider>();
+                wall.radius = 0.08f;
+                var pb = both.gameObject.AddComponent<VRCPhysBone>();
+                pb.rootTransform = both;
+                typeof(VRCPhysBoneBase).GetField("ignoreOtherPhysBones")?.SetValue(pb, false);
+                if (old) foreach (Transform t in new[] { f.left, f.right }) t.GetComponent<VRCPhysBone>().enabled = false;
+                pb.colliders = new List<VRCPhysBoneColliderBase> { wall };
+                GameObject built = f.Build();
+                var own = built.GetComponentsInChildren<VRCPhysBoneCollider>(true).Where(c => Mathf.Approximately(c.radius, 0.08f)).ToArray();
+                Check("a collider in the chest holds neither side", new[] { "Breast_L", "Breast_R" }.All(side => Swinging(built, side).Length > 0 && Swinging(built, side).All(b => !b.colliders.Any(c => own.Contains(c)))));
+            }
+    }
+
+    // Two chains that report under one name: each side has to show its own press. A name that the avatar uses is left alone.
+    static void SideParameters()
+    {
+        foreach (bool read in new[] { false, true })
+            using (var f = new Fixture(true))
+            {
+                foreach (Transform t in new[] { f.left, f.right }) t.GetComponent<VRCPhysBone>().parameter = "Chest";
+                if (read)
+                {
+                    f.AnimateActive("lilMCR");
+                    var fx = (AnimatorController)f.root.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers[0].animatorController;
+                    fx.parameters = new[] { new AnimatorControllerParameter { name = "Chest_IsGrabbed", type = AnimatorControllerParameterType.Bool } };
+                }
+                GameObject built = f.Build();
+                string l = Swinging(built, "Breast_L").Single().parameter, r = Swinging(built, "Breast_R").Single().parameter;
+                Check($"read {read}: {l} {r}", l == "Chest" && r == (read ? "Chest" : "Chest_R"));
+                Check("source kept", f.right.GetComponent<VRCPhysBone>().parameter == "Chest");
+            }
+    }
+
+    // All PhysBones on one object, hair first, as many avatars have them. An animation reaches only the first one.
+    static void MotionSwitchOfOneObject()
+    {
+        foreach (SoftMenu menu in new[] { SoftMenu.None, SoftMenu.Switches })
+            using (var f = new Fixture())
+            {
+                f.settings.menu = menu;
+                var holder = new GameObject("PhysBones");
+                holder.transform.SetParent(f.root.transform, false);
+                Transform hair = new GameObject("Hair").transform, tip = new GameObject("Hair_end").transform;
+                hair.SetParent(f.root.GetComponentsInChildren<Transform>().First(t => t.name == "Head"), false);
+                tip.SetParent(hair, false);
+                tip.localPosition = 0.1f * Vector3.down;
+                foreach (Transform t in new[] { hair, f.left, f.right }) holder.AddComponent<VRCPhysBone>().rootTransform = t;
+                GameObject built = f.Build();
+                Transform now = built.transform.Find("PhysBones");
+                var bones = new[] { "Breast_L", "Breast_R" }.Select(side => Swinging(built, side).Single()).ToArray();
+                if (menu == SoftMenu.None)
+                {
+                    Check("without a menu they stay where they are", bones.All(b => b.transform == now));
+                    continue;
+                }
+                Check("each has its own object below the old one", bones.All(b => b.GetComponents<VRCPhysBoneBase>().Length == 1 && b.transform.parent == now) && bones[0].transform != bones[1].transform);
+                var fx = built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+                AnimatedPathsAreUnique("one object: ", built, fx);
+                string[] paths = fx.animationClips.SelectMany(AnimationUtility.GetCurveBindings).Where(b => b.propertyName == "m_Enabled").Select(b => b.path).Distinct().ToArray();
+                Check("the switch reaches both: " + string.Join(", ", paths), bones.All(b => paths.Contains(AnimationUtility.CalculateTransformPath(b.transform, built.transform))));
+                Check("the hair is left alone", !paths.Contains("PhysBones") && now.GetComponents<VRCPhysBoneBase>().Single().GetRootTransform().name == "Hair");
+            }
+    }
+
+    // The menu is made before outfits are merged, so whether the rig works out is known later.
+    static void MenuGoesWithTheRig()
+    {
+        using (var f = new Fixture())
+        {
+            f.settings.menu = SoftMenu.Strength;
+            f.left.name = "Bone_A";
+            f.right.name = "Bone_B";
+            foreach (Transform t in new[] { f.left, f.right }) t.GetChild(0).name = t.name + "_end";
+            Check("no bones: " + Get(Plan(f), "issue"), Get(Plan(f), "issue").ToString() == "NoBones");
+            // The main pass tells what it planned before it takes the menu out.
+            Type plugin = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPhysicsPlugin", true);
+            EventInfo built = plugin.GetEvent("Built", Any);
+            bool made = false;
+            void Look() { made = Resources.FindObjectsOfTypeAll<VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters>().Any(x => x.parameters != null && x.parameters.Any(p => p != null && p.name == "MCR_Soft/Motion")); }
+            var args = built.EventHandlerType.GetMethod("Invoke").GetParameters().Select(p => System.Linq.Expressions.Expression.Parameter(p.ParameterType)).ToArray();
+            Delegate look = System.Linq.Expressions.Expression.Lambda(built.EventHandlerType, System.Linq.Expressions.Expression.Call(System.Linq.Expressions.Expression.Constant((Action)Look), typeof(Action).GetMethod("Invoke")), args).Compile();
+            built.GetAddMethod(true).Invoke(null, new object[] { look });
+            VRCAvatarDescriptor d;
+            try { d = f.Build().GetComponent<VRCAvatarDescriptor>(); }
+            finally { built.GetRemoveMethod(true).Invoke(null, new object[] { look }); }
+            Check("made before it was known", made);
+            Check("no parameters", d.expressionParameters == null || !d.expressionParameters.parameters.Any(p => p.name.StartsWith("MCR_Soft/")));
+            Check("no empty menu", d.expressionsMenu == null || d.expressionsMenu.controls.Count == 0);
+            Check("no objects", d.GetComponentsInChildren<Transform>(true).All(t => t.name != "MCR_SoftMenu"));
         }
     }
 
@@ -1434,6 +1611,58 @@ public static class SoftPhysicsChecks
             float Taken(BoneWeight w, SkinnedMeshRenderer r) { return new[] { (w.boneIndex0, w.weight0), (w.boneIndex1, w.weight1), (w.boneIndex2, w.weight2), (w.boneIndex3, w.weight3) }.Where(x => x.Item2 > 0f && r.bones[x.Item1].name != "Chest").Sum(x => x.Item2); }
             float other = Enumerable.Range(0, own.Length).Max(i => Mathf.Abs(Taken(own[i], f.cloth) - Taken(now[i], shirt)));
             Check($"clothes over skin that is put away keep their weights, {other:F4}", other < 1e-3f);
+        }
+
+        // Clothes with a bone that was deleted, and with vertices that hang on nothing at all.
+        using (var f = new Fixture())
+        {
+            Mesh m = f.cloth.sharedMesh;
+            BoneWeight[] w = m.boneWeights;
+            const int gone = 200, none = 210, end = 220;
+            for (int i = gone; i < end; i++) w[i] = new BoneWeight { boneIndex0 = 3, weight0 = i < none ? 1f : 0f };
+            m.bindposes = m.bindposes.Append(Matrix4x4.identity).ToArray();
+            m.boneWeights = w;
+            f.cloth.bones = f.cloth.bones.Append(null).ToArray();
+            SkinnedMeshRenderer shirt = Skin(f.Build(), "Shirt");
+            BoneWeight[] now = shirt.sharedMesh.boneWeights;
+            Check("clothes with a missing bone are built", now.Length == w.Length && shirt.sharedMesh.GetBlendShapeIndex("MCR_Soft_SquashLeft") >= 0);
+            Check("what hung on it still does", Enumerable.Range(gone, none - gone).All(i => shirt.bones[now[i].boneIndex0] == null && Mathf.Abs(now[i].weight0 - 1f) < 1e-3f));
+            Check("the rest follows the skin", Enumerable.Range(0, now.Length).Count(i => (i < gone || i >= end) && now[i] != w[i]) > 300);
+            Check("every vertex has a bone", shirt.sharedMesh.GetBonesPerVertex().All(c => c > 0));
+        }
+
+        // A little weight on a deleted bone says nothing about where the rest belongs.
+        float[][] shares = new[] { false, true }.Select(dead =>
+        {
+            using (var f = new Fixture())
+            {
+                Mesh m = f.cloth.sharedMesh;
+                BoneWeight[] w = m.boneWeights;
+                if (dead) for (int i = 0; i < w.Length; i++) { w[i].weight0 *= 0.9f; w[i].weight1 *= 0.9f; w[i].boneIndex2 = 3; w[i].weight2 = 0.1f; }
+                m.bindposes = m.bindposes.Append(Matrix4x4.identity).ToArray();
+                m.boneWeights = w;
+                f.cloth.bones = f.cloth.bones.Append(null).ToArray();
+                SkinnedMeshRenderer shirt = Skin(f.Build(), "Shirt");
+                return shirt.sharedMesh.boneWeights.Select(b => new[] { (b.boneIndex0, b.weight0), (b.boneIndex1, b.weight1), (b.boneIndex2, b.weight2), (b.boneIndex3, b.weight3) })
+                    .Select(b => b.Where(x => shirt.bones[x.Item1] != null && shirt.bones[x.Item1].name != "Chest").Sum(x => x.Item2) / b.Where(x => shirt.bones[x.Item1] != null).Sum(x => x.Item2)).ToArray();
+            }
+        }).ToArray();
+        float apart = shares[0].Zip(shares[1], (a, b) => Mathf.Abs(a - b)).Max();
+        Check($"a deleted bone with little weight changes nothing, {apart:F4}", shares[0].Max() > 0.3f && apart < 0.02f);
+
+        // Breasts made larger by scaling their bones, on a shirt with a shape key: other weights, but the same place at rest.
+        using (var f = new Fixture())
+        {
+            f.left.localScale = f.right.localScale = 1.3f * Vector3.one;
+            Mesh m = f.cloth.sharedMesh;
+            m.AddBlendShapeFrame("Loose", 100f, m.vertices.Select(p => new Vector3(0f, 0.002f, 0.02f)).ToArray(), m.vertices.Select(p => new Vector3(0.1f, 0f, 0f)).ToArray(), null);
+            f.cloth.sharedMesh = m;
+            f.cloth.SetBlendShapeWeight(0, 100f);
+            GameObject built = f.Build();
+            SkinnedMeshRenderer shirt = Skin(built, "Shirt");
+            float moved = At(f.cloth, f.chest).Zip(At(shirt, built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest)), (p, q) => (p - q).magnitude).Max();
+            Check("larger breasts: the shirt got other weights", !shirt.sharedMesh.boneWeights.SequenceEqual(m.boneWeights));
+            Check($"larger breasts: shape keys stay as they are at rest, {1000f * moved:F4} mm", moved < 2e-5f);
         }
     }
 
@@ -2187,7 +2416,7 @@ public static class SoftPhysicsChecks
         #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
         #define LIL_COMMON_INCLUDED 1
         #define LIL_MATRIX_M _TestMatrix
-        float4x4 _TestView, _TestProj; float _TestStep; float4 _TestCorners;
+        float4x4 _TestView, _TestProj; float _TestStep; float4 _TestCorners, _TestSides;
         #define LIL_MATRIX_V _TestView
         #define LIL_MATRIX_P _TestProj
         struct lilFragData { float3 N,origN,L,V,reflectionN,matcapN,matcap2ndN; float3x3 TBN,cameraMatrix; float ln,nvabs,nv; float2 uvRim,uvMat,uvMain; };
@@ -2204,7 +2433,12 @@ public static class SoftPhysicsChecks
             Macaron_IndentOS(p, n, t, i.uv6, i.uv, true, shade);
             V o;
             o.w = float4(lilTransformOStoWS(p.xyz), i.id + 1.0);
-            if(_TestCorners.w > 0.5) MCR_INDENT_UV6_TRI(i.uv6.y, _TestCorners.x, _TestCorners.y, _TestCorners.z, float3(0.25, 0.5, 0.25))
+            if(_TestCorners.w > 0.5)
+            {
+                float3 bary = float3(0.25, 0.5, 0.25);
+                i.uv6.x = dot(_TestSides.xyz, bary);
+                MCR_INDENT_UV6_TRI(i.uv6.y, float2(_TestSides.x, _TestCorners.x), float2(_TestSides.y, _TestCorners.y), float2(_TestSides.z, _TestCorners.z), bary)
+            }
             if(_TestStep > 0.5) MCR_IndentStepBack(o.w.xyz, i.uv6);
             float2 at = (float2(i.id % (uint)_TestSize.x, i.id / (uint)_TestSize.x) + 0.5) / _TestSize.xy * 2.0 - 1.0;
             #if UNITY_UV_STARTS_AT_TOP
@@ -2221,8 +2455,9 @@ public static class SoftPhysicsChecks
     }
 
     /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press. With a camera: where the
-    /// depth of the skin is drawn for it. With corners: as a point of a tessellated triangle that has these three values in UV6.y.</summary>
-    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null, Vector3? corners = null)
+    /// depth of the skin is drawn for it. With corners: as a point of a tessellated triangle that has these
+    /// three values in UV6.y, and in UV6.x those of sides.</summary>
+    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null, Vector3? corners = null, Vector3 sides = default)
     {
         Material from = r.sharedMaterials.First(m => m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
         var material = new Material(shader);
@@ -2273,6 +2508,7 @@ public static class SoftPhysicsChecks
             material.SetMatrix("_TestProj", projection ?? Matrix4x4.identity);
             Vector3 three = corners ?? Vector3.zero;
             material.SetVector("_TestCorners", new Vector4(three.x, three.y, three.z, corners.HasValue ? 1f : 0f));
+            material.SetVector("_TestSides", sides);
             rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             RenderTexture.active = rt;
             GL.Clear(false, true, Color.clear);
@@ -2529,16 +2765,19 @@ public static class SoftPhysicsChecks
                             last = far["Body"];
                         }
                         // Between bare skin (256 more) and skin that nothing lies above, everything is bare.
-                        float Between(Vector3 corners)
+                        float Between(Vector3 corners, Vector3 sides = default)
                         {
                             SkinnedMeshRenderer r = all.First(x => x.name == "Body");
                             Pressed(shader, r, out _, out Vector3[] at);
-                            Pressed(shader, r, out _, out Vector3[] drawn, eyes[0].view, eyes[0].projection, corners);
+                            Pressed(shader, r, out _, out Vector3[] drawn, eyes[0].view, eyes[0].projection, corners, sides);
                             return at.Select((x, v) => (x - drawn[v]).magnitude).Max();
                         }
                         Check($"size {size}: tessellated bare skin stays", Between(new Vector3(304f, 0f, 0f)) == 0f && Between(new Vector3(0f, 264f, 304f)) == 0f);
                         float clothed = Between(new Vector3(24f, 24f, 24f)), partly = Between(new Vector3(24f, 304f, 24f));
                         Check($"size {size}: tessellated skin steps as far as it is clothed {1000f * clothed:F2} {1000f * partly:F2} mm", clothed > 0.001f * size && Mathf.Abs(partly - 0.5f * clothed) < 0.02f * clothed);
+                        // 4 in UV6.x marks an arm, but halfway between two shares it means nothing.
+                        float shares = Between(new Vector3(24f, 24f, 24f), new Vector3(8f, 0f, 8f)), arm = Between(new Vector3(24f, 24f, 24f), new Vector3(0f, 4f, 0f)), arms = Between(new Vector3(24f, 24f, 24f), new Vector3(-4f, -4f, -4f));
+                        Check($"size {size}: between two shares it steps too, and with an arm among the corners half as far {1000f * shares:F2} {1000f * arm:F2} {1000f * arms:F2} mm", Mathf.Abs(shares - clothed) < 0.05f * clothed && Mathf.Abs(arm - 0.5f * clothed) < 0.05f * clothed && arms == 0f);
                         sim.GetType().GetMethod("Let").Invoke(sim, new object[] { false });
                         Wait(4f);
                         foreach (var x in Steps("let go")) Check($"size {size}: {x.Key} comes back {1000f * x.Value:F4} mm", x.Value < 0.0003f * size);
@@ -2862,6 +3101,96 @@ public static class SoftPhysicsChecks
             Check("nothing waits for a closed window", Waiting() == 0);
             type.GetMethod("Rebuild", Any).Invoke(w, null);
             Check($"a closed window builds nothing: {Left() - left}", Left() == left);
+        }
+    }
+
+    // Every copy brings its own controllers and menus, thousands of objects on a real avatar. The editor got slower with each rebuild.
+    static void ClosedPreviewLeavesNothing()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        Type[] kinds = { typeof(Motion), typeof(RuntimeAnimatorController), typeof(AnimatorStateMachine), typeof(AnimatorState), typeof(AnimatorTransitionBase), typeof(StateMachineBehaviour), typeof(AvatarMask), typeof(VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu), typeof(VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters), typeof(Mesh), typeof(Material) };
+        string Loaded() { return string.Join(" ", kinds.Select(k => k.Name + "=" + Resources.FindObjectsOfTypeAll(k).Count(o => !EditorUtility.IsPersistent(o)))); }
+        int Total() { return kinds.Sum(k => Resources.FindObjectsOfTypeAll(k).Count(o => !EditorUtility.IsPersistent(o))); }
+        using (var f = new Fixture(true))
+        {
+            // The user's own controller lives in memory too, as it does for a tool that makes one.
+            f.AnimateActive("lilMCR");
+            var mine = (AnimatorController)f.root.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers[0].animatorController;
+            var clip = (AnimationClip)mine.layers[0].stateMachine.states[0].state.motion;
+            f.settings.menu = SoftMenu.Strength;
+            int before = Total();
+            string first = Loaded();
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
+                f.root.SetActive(false);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check("also for an avatar that is put away", (bool)type.GetProperty("Ready", Any).GetValue(w));
+                f.root.SetActive(true);
+                Check("a copy brings objects of its own", Total() > before + 10);
+                int one = Total();
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check($"a second copy takes the place of the first {one} {Total()}", (bool)type.GetProperty("Ready", Any).GetValue(w) && Total() <= one);
+            }
+            finally { Object.DestroyImmediate(w); }
+            Check($"nothing stays behind: {first} -> {Loaded()}", Total() <= before);
+            Check("the user's controller is untouched", mine != null && clip != null && mine.layers[0].stateMachine.states.Length == 1 && mine.layers[0].stateMachine.states[0].state.motion == clip);
+        }
+    }
+
+    // The editor may stand still for a while and comes by at odd moments. The preview goes on by itself, in even steps.
+    static void PreviewKeepsRunning()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        const double step = 1.0 / 60.0;
+        using (var f = new Fixture(true))
+        {
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
+                FieldInfo last = type.GetField("last", Any), seen = type.GetField("lastSeen", Any), woken = type.GetField("woken", Any);
+                double Tick(double ago, double unseen, out double now)
+                {
+                    now = EditorApplication.timeSinceStartup;
+                    last.SetValue(w, now - ago);
+                    seen.SetValue(w, now - unseen);
+                    type.GetMethod("Tick", Any).Invoke(w, null);
+                    return (double)last.GetValue(w) - (now - ago);
+                }
+                // A little early or late is still one step.
+                Tick(0.0, 0.0, out _);      // the first call is slow
+                foreach (var (part, least) in new[] { (0f, 0), (0.7f, 1), (1.0f, 1), (1.3f, 1), (2.3f, 2) })
+                {
+                    double went = Tick(part * step, 0.0, out _) / step;
+                    Check($"{part} steps late: {went:F3}", Math.Abs(went - Math.Round(went)) < 1e-6 && Math.Round(went) >= least && Math.Round(went) <= least + (part < 1.1f ? 0 : 1));     // a slow computer may lose one more
+                }
+                // A screen at half the speed: two each time, also when the clock runs a little ahead or behind.
+                Tick(2.0 * step, 0.0, out _);
+                foreach (double part in new[] { 2.0, 1.3, 2.3 }) Check($"two in a row, {part}", Math.Round(Tick(part * step, 0.0, out _) / step) == 2);
+                // It keeps its pace behind another program, but not for a window that nobody sees or after it was closed.
+                FieldInfo waker = type.GetField("waker", Any);
+                Check("wakes Unity up while it is seen", waker.GetValue(w) != null);
+                Tick(3.0, 0.0, out double time);
+                Check("after a pause it goes on from now", Math.Abs((double)last.GetValue(w) - time) < 0.1);
+                woken.SetValue(w, 0.0);
+                Tick(3.0, 3.0, out time);
+                Check("unseen: lets Unity sleep", waker.GetValue(w) == null);
+                Check("unseen for long: it asks for a picture again", (double)woken.GetValue(w) >= time);
+                double asked = (double)woken.GetValue(w);
+                Tick(3.0, 3.0, out _);
+                Check("but not all the time", (double)woken.GetValue(w) == asked);
+                Tick(1.0 * step, 0.0, out _);
+                Check("seen again", waker.GetValue(w) != null);
+                type.GetMethod("Clear", Any, null, Type.EmptyTypes, null).Invoke(w, null);
+                Check("nothing to show: lets Unity sleep", waker.GetValue(w) == null);
+            }
+            finally { Object.DestroyImmediate(w); }
         }
     }
 

@@ -230,9 +230,15 @@ namespace lilMCR.SoftPhysics
     {
         const string WalkId = "5a1c0e8f7d3b4c62a94e1f0b6d28c731", RunId = "b7e2469d15f84a0c8c3d92a6e40f7b18";
 
-        public static AnimationClip Walk { get { return Load(WalkId); } }
-        public static AnimationClip Run { get { return Load(RunId); } }
+        static AnimationClip walk, run;
 
-        static AnimationClip Load(string id) { return AssetDatabase.LoadAssetAtPath<AnimationClip>(AssetDatabase.GUIDToAssetPath(id)); }
+        public static AnimationClip Walk { get { return Load(ref walk, WalkId); } }
+        public static AnimationClip Run { get { return Load(ref run, RunId); } }
+
+        static AnimationClip Load(ref AnimationClip clip, string id)
+        {
+            if (clip == null) clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(AssetDatabase.GUIDToAssetPath(id));
+            return clip;
+        }
     }
 }

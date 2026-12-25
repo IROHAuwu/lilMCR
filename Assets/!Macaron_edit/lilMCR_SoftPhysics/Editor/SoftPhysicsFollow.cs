@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Unity.Collections;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -100,11 +99,13 @@ namespace lilMCR.SoftPhysics
             {
                 float total = 0f;
                 int first = at;
-                for (int c = counts[v]; c > 0; c--, at++) total += weights[at].weight;
+                bool Holds(BoneWeight1 w) { return w.weight > 0f && w.boneIndex < all.Length && all[w.boneIndex] != null; }
+                for (int c = counts[v]; c > 0; c--, at++)
+                    if (Holds(weights[at])) total += weights[at].weight;
                 for (int i = first; i < at; i++)
                 {
                     BoneWeight1 w = weights[i];
-                    if (w.weight <= 0f || w.boneIndex >= all.Length || all[w.boneIndex] == null) continue;
+                    if (!Holds(w)) continue;
                     used.Add(all[w.boneIndex]);
                     if (own[w.boneIndex] >= 0) shares[v * bones.Count + own[w.boneIndex]] += w.weight / total;
                 }
@@ -319,6 +320,7 @@ namespace lilMCR.SoftPhysics
                 Transform t = all[i] != null ? Same(all[i], used) : null;
                 kind[i] = t == null || !plan.torso.Contains(all[i]) && !bones.Contains(t) ? Other : bones.Contains(t) ? bones.IndexOf(t) : Torso;
             }
+            bool Holds(BoneWeight1 w) { return w.weight > 0f && w.boneIndex < slots && all[w.boneIndex] != null; }      // not a bone that is gone
             var before = new float[count * n];
             var free = new float[count];        // share that hangs on bones of the skin
             var start = new int[count];
@@ -326,16 +328,28 @@ namespace lilMCR.SoftPhysics
             {
                 start[v] = at;
                 float total = 0f;
-                for (int c = counts[v]; c > 0; c--, at++) total += weights[at].weight;
+                for (int c = counts[v]; c > 0; c--, at++)
+                    if (Holds(weights[at])) total += weights[at].weight;
                 if (total <= 1e-6f) continue;
                 for (int i = start[v]; i < at; i++)
                 {
                     BoneWeight1 w = weights[i];
-                    if (w.weight <= 0f || w.boneIndex >= slots || kind[w.boneIndex] == Other) continue;
+                    if (!Holds(w) || kind[w.boneIndex] == Other) continue;
                     free[v] += w.weight / total;
                     if (kind[w.boneIndex] >= 0) before[v * n + kind[w.boneIndex]] += w.weight / total;
                 }
             }
+
+            // A piece that takes nothing of the breasts along was made to stay where it is.
+            const float Takes = 0.02f;
+            bool any = false;
+            for (int v = 0; v < count && !any; v++)
+            {
+                float sum = 0f;
+                for (int i = 0; i < n; i++) sum += before[v * n + i];
+                any = sum > Takes;
+            }
+            if (!any) return null;
 
             int[] same = Same(skin.world), piece = Pieces(source, same);
             var greatest = new Dictionary<int, float>();
@@ -345,10 +359,9 @@ namespace lilMCR.SoftPhysics
                 for (int i = 0; i < n; i++) sum += before[v * n + i];
                 greatest[piece[v]] = greatest.TryGetValue(piece[v], out float most) ? Mathf.Max(most, sum) : sum;
             }
-            // A piece that takes nothing of the breasts along was made to stay where it is.
-            float[] change = Change(Samples(source, skin.world, same, v => greatest[piece[v]] > 0.02f), plan.Worn(r), skin.world, same, before, free);
+            float[] change = Change(Samples(source, skin, same, v => greatest[piece[v]] > Takes), plan.Worn(r), skin.world, same, before, free);
             Hold(source, skin.world, same, before, change);
-            Stiff(skin.world, piece, greatest, before, change);
+            Stiff(skin, piece, greatest, before, change);
 
             var newBones = new List<Transform>(all);
             var newBind = new List<Matrix4x4>(bind);
@@ -392,15 +405,23 @@ namespace lilMCR.SoftPhysics
                     continue;
                 }
                 vertex.Clear();
-                for (int i = start[v]; i < end; i++) total += weights[i].weight;
+                for (int i = start[v]; i < end; i++)
+                    if (Holds(weights[i])) total += weights[i].weight;
                 // What does not hang on the breasts keeps its proportions.
                 float scale = Mathf.Max(1f, newShare), rest = 1f - ownShare, left = 1f - newShare / scale, k = rest > 1e-3f ? left / rest : 0f;
                 for (int i = start[v]; i < end; i++)
                 {
                     BoneWeight1 w = weights[i];
-                    if (w.weight <= 0f || w.boneIndex >= slots || all[w.boneIndex] == null) continue;
+                    if (!Holds(w)) continue;
                     if (like < 0 || w.weight > weights[like].weight) like = i;
                     if (kind[w.boneIndex] < 0) vertex.Add(new BoneWeight1 { boneIndex = w.boneIndex, weight = k * w.weight / total });
+                }
+                // All its bones are gone, so there is no telling where it belongs.
+                if (like < 0)
+                {
+                    for (int i = start[v]; i < end; i++) outWeights.Add(weights[i]);
+                    outCounts[v] = counts[v];
+                    continue;
                 }
                 int reference = weights[like].boneIndex;
                 if (rest <= 1e-3f) vertex.Add(new BoneWeight1 { boneIndex = Slot(plan.left.top.parent, reference), weight = left });
@@ -438,10 +459,7 @@ namespace lilMCR.SoftPhysics
             if (!owned) result.name = source.name + "_MCR_Soft";
             KeepPlace(result, newBones, newBind, outCounts, outWeights, changed, skin);
             result.bindposes = newBind.ToArray();
-            var array = new NativeArray<BoneWeight1>(outWeights.ToArray(), Allocator.Temp);
-            var perVertex = new NativeArray<byte>(outCounts, Allocator.Temp);
-            try { result.SetBoneWeights(perVertex, array); }
-            finally { perVertex.Dispose(); array.Dispose(); }
+            SoftSkin.Write(result, outCounts, outWeights);
             r.bones = newBones.ToArray();
             return result;
         }
@@ -460,8 +478,9 @@ namespace lilMCR.SoftPhysics
         /// Places all over the clothes near the breasts: the corners of triangles that are small enough, and places inside the
         /// others, whose corners say too little about what lies between them.
         /// </summary>
-        List<Sample> Samples(Mesh mesh, Vector3[] at, int[] same, Predicate<int> follows)
+        List<Sample> Samples(Mesh mesh, SoftSkin worn, int[] same, Predicate<int> follows)
         {
+            Vector3[] at = worn.world;
             var result = new List<Sample>();
             var corners = new float[at.Length];     // the area that each of them stands for
             for (int sub = 0; sub < mesh.subMeshCount; sub++)
@@ -470,7 +489,7 @@ namespace lilMCR.SoftPhysics
                 int[] t = mesh.GetTriangles(sub);
                 for (int i = 0; i < t.Length; i += 3)
                 {
-                    if (!follows(t[i])) continue;
+                    if (!follows(t[i]) || !worn.Placed(t[i]) || !worn.Placed(t[i + 1]) || !worn.Placed(t[i + 2])) continue;
                     Vector3 a = at[t[i]], b = at[t[i + 1]], c = at[t[i + 2]];
                     float edge = Mathf.Max((a - b).magnitude, Mathf.Max((b - c).magnitude, (c - a).magnitude));
                     if (Away((a + b + c) / 3f) > Outer + edge / size) continue;
@@ -686,18 +705,19 @@ namespace lilMCR.SoftPhysics
         }
 
         // A button, buckle or ring moves as one, so it keeps its shape.
-        void Stiff(Vector3[] at, int[] piece, Dictionary<int, float> greatest, float[] before, float[] change)
+        void Stiff(SoftSkin worn, int[] piece, Dictionary<int, float> greatest, float[] before, float[] change)
         {
             var groups = new Dictionary<int, List<int>>();
             for (int v = 0; v < piece.Length; v++)
             {
-                if (greatest[piece[v]] <= 0.02f) continue;
+                if (greatest[piece[v]] <= 0.02f || !worn.Placed(v)) continue;
                 if (!groups.TryGetValue(piece[v], out List<int> list)) groups[piece[v]] = list = new List<int>();
                 list.Add(v);
             }
             int n = bones.Count;
             foreach (List<int> list in groups.Values)
             {
+                Vector3[] at = worn.world;
                 Vector3 min = at[list[0]], max = min;
                 foreach (int v in list) { min = Vector3.Min(min, at[v]); max = Vector3.Max(max, at[v]); }
                 float differs = 0f;
@@ -734,7 +754,7 @@ namespace lilMCR.SoftPhysics
             Vector3[] points = mesh.vertices, normals = mesh.normals;
             Vector4[] tangents = mesh.tangents;
             float close = 1e-5f * mesh.bounds.size.magnitude;
-            bool any = false;
+            var moved = new List<(int vertex, Matrix4x4 back, float normal, float tangent)>();
             int at = 0, next = 0;
             for (int v = 0; v < counts.Length && next < changed.Count; at += counts[v], v++)
             {
@@ -747,19 +767,55 @@ namespace lilMCR.SoftPhysics
                 Matrix4x4 back = m.inverse * skin.matrix[v];
                 Vector3 p = back.MultiplyPoint3x4(points[v]);
                 if (!((p - points[v]).sqrMagnitude > close * close)) continue;
-                any = true;
                 points[v] = p;
-                if (v < normals.Length) normals[v] = back.inverse.transpose.MultiplyVector(normals[v]).normalized;
+                float normal = 0f, tangent = 0f;        // what the shapes below have to be scaled by as well
+                if (v < normals.Length)
+                {
+                    Vector3 to = back.inverse.transpose.MultiplyVector(normals[v]);
+                    normals[v] = to.normalized;
+                    normal = to.magnitude > 1e-12f ? 1f / to.magnitude : 0f;
+                }
                 if (v < tangents.Length)
                 {
-                    Vector3 t = back.MultiplyVector(tangents[v]).normalized;
+                    Vector3 to = back.MultiplyVector(tangents[v]), t = to.normalized;
                     tangents[v] = new Vector4(t.x, t.y, t.z, tangents[v].w);
+                    tangent = to.magnitude > 1e-12f ? 1f / to.magnitude : 0f;
                 }
+                moved.Add((v, back, normal, tangent));
             }
-            if (!any) return;
+            if (moved.Count == 0) return;
             mesh.vertices = points;
             if (normals.Length == points.Length) mesh.normals = normals;
             if (tangents.Length == points.Length) mesh.tangents = tangents;
+            KeepShapes(mesh, moved);
+        }
+
+        // The shape keys are steps in the mesh's own space, which now stands differently at these vertices.
+        static void KeepShapes(Mesh mesh, List<(int vertex, Matrix4x4 back, float normal, float tangent)> moved)
+        {
+            var names = new HashSet<string>();
+            for (int s = 0; s < mesh.blendShapeCount; s++)
+                if (!names.Add(mesh.GetBlendShapeName(s))) return;      // two of one name cannot be written again
+            if (names.Count == 0) return;
+            Mesh from = Object.Instantiate(mesh);
+            try
+            {
+                mesh.ClearBlendShapes();
+                Vector3[] dv = new Vector3[mesh.vertexCount], dn = new Vector3[dv.Length], dt = new Vector3[dv.Length];
+                for (int s = 0; s < from.blendShapeCount; s++)
+                    for (int f = 0; f < from.GetBlendShapeFrameCount(s); f++)
+                    {
+                        from.GetBlendShapeFrameVertices(s, f, dv, dn, dt);
+                        foreach ((int v, Matrix4x4 back, float normal, float tangent) in moved)
+                        {
+                            dv[v] = back.MultiplyVector(dv[v]);
+                            if (dn[v] != Vector3.zero) dn[v] = normal * back.inverse.transpose.MultiplyVector(dn[v]);
+                            if (dt[v] != Vector3.zero) dt[v] = tangent * back.MultiplyVector(dt[v]);
+                        }
+                        mesh.AddBlendShapeFrame(from.GetBlendShapeName(s), from.GetBlendShapeFrameWeight(s, f), dv, dn, dt);
+                    }
+            }
+            finally { Object.DestroyImmediate(from); }
         }
     }
 }
