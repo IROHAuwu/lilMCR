@@ -18,7 +18,8 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
     }
     SubShader
     {
-        Tags { "Queue"="AlphaTest+49" "RenderType"="Transparent" "IgnoreProjector"="True" "DisableBatching"="True" }
+        // VRCFallback: with this avatar's shaders blocked (Safety) the volume must vanish, not turn into a solid box.
+        Tags { "Queue"="AlphaTest+49" "RenderType"="Transparent" "IgnoreProjector"="True" "DisableBatching"="True" "VRCFallback"="Hidden" }
         Pass
         {
             Blend DstColor Zero

@@ -80,6 +80,9 @@ public static class WorldShadowVolumeChecks
     static void CheckLoading(string step)
     {
         float body = Top(false);
+        // Safety settings can block animations or shaders: nothing may show the volume then.
+        Require(!Projection.gameObject.activeSelf && !Module.GetComponentInChildren<Camera>(true).gameObject.activeSelf, step + ": volume or camera on without animations");
+        Require(Projection.GetComponent<Renderer>().sharedMaterial.GetTag("VRCFallback", false) == "Hidden", step + ": volume visible with blocked shaders");
         foreach (float t in new[] { -1f, 0f, MacaronWorldShadow.RevealDelay * .95f })
         {
             if (t >= 0) Play(t);
