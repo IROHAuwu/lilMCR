@@ -837,7 +837,13 @@ public static class SoftPhysicsChecks
                     if (mode == 5 || mode == 6) f.left.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
                     if (mode == 6) f.right.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
                     f.settings.quality = q;
-                    int[] now = Counted(f.root), want = Cost(Get(Plan(f), "add")), got = Counted(f.Build()).Zip(now, (a, b) => a - b).ToArray();
+                    int[] now = Counted(f.root), want = Cost(Get(Plan(f), "add"));
+                    GameObject built = f.Build();
+                    int[] got = Counted(built).Zip(now, (a, b) => a - b).ToArray();
+                    // Closed to the hands of the players, but not to what is in its own list.
+                    if (mode >= 4 && mode <= 6 && q == SoftQuality.Ultra)
+                        Check($"arms and the middle for both sides, {mode}", built.GetComponentsInChildren<VRCPhysBone>(true).Count(b => b.colliders != null
+                            && b.colliders.Exists(c => c != null && c.name == "MCR_SoftMeet") && b.colliders.Count(c => c != null && c.name != "MCR_SoftMeet") >= 4) == 2);
                     Check($"cost {q} {mode}: planned {string.Join(" ", want)}, counted {string.Join(" ", got)}", want.SequenceEqual(got)
                         // A chain that stays in one piece may branch at its root. Its collision checks are then estimated, never too low.
                         || (mode == 11 && want[3] >= got[3] && want.Where((_, i) => i != 3).SequenceEqual(got.Where((_, i) => i != 3))));

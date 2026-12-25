@@ -253,9 +253,9 @@ namespace lilMCR.SoftPhysics
             if (arms != null) Collide(pb, arms);
         }
 
+        // "Allow Collision" is about the hands of the players. What is in the list collides either way.
         static void Collide(VRCPhysBoneBase pb, List<VRCPhysBoneColliderBase> with)
         {
-            if (pb.allowCollision == VRCPhysBoneBase.AdvancedBool.False) return;
             if (pb.colliders == null) pb.colliders = new List<VRCPhysBoneColliderBase>();
             foreach (VRCPhysBoneColliderBase c in with)
                 if (!pb.colliders.Contains(c)) pb.colliders.Add(c);

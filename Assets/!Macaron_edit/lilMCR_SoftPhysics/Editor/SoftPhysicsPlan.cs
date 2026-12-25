@@ -942,14 +942,14 @@ namespace lilMCR.SoftPhysics
             // As SoftRig.LeaveOut has it: what is left out stays on the avatar as it is and adds nothing.
             List<VRCPhysBoneBase> shared = !split && Asleep(both) && left.own.Count + right.own.Count > 0 ? new List<VRCPhysBoneBase>() : both;
             bool swings = true;
-            int feel = 0;       // sides with a chain that collides: the SDK counts only colliders that something uses
+            int moved = 0;      // sides that are set up anew
             foreach (SoftSidePlan side in new[] { left, right })
             {
                 if (shared.Count > 0 && !split && (side.own.Count == 0 || Asleep(side.own) && !Asleep(shared))) { swings = false; continue; }
                 List<VRCPhysBoneBase> old = split ? both : side.own;
                 foreach (VRCPhysBoneBase pb in old) Chain(ref c, pb, SwingBones, ultra ? 1 : 0, !split || side == left);
                 if (old.Count == 0) Chain(ref c, null, SwingBones, ultra ? 1 : 0, false);
-                if (old.Count == 0 || old.Exists(Collides)) feel++;
+                moved++;
                 SoftSwing swing = SoftSwing.Of(frame, side);
                 swing.Tune(tuning);
                 c.constraints += swing.Even ? 2 : 3;
@@ -957,8 +957,8 @@ namespace lilMCR.SoftPhysics
             }
             if (!split)
                 foreach (VRCPhysBoneBase pb in shared) Chain(ref c, pb, alone[pb].transforms, 0, true);
-            if (ArmsPush && (feel > 0 || shared.Exists(Collides))) c.colliders += arms.FindAll(a => a.own == null || !used.Contains(a.own)).Count;
-            if (ultra && swings) { c.colliders += feel; c.constraints++; }
+            if (ArmsPush) c.colliders += arms.FindAll(a => a.own == null || !used.Contains(a.own)).Count;
+            if (ultra && swings) { c.colliders += moved; c.constraints++; }
             if (flows) { c.physBones++; c.transforms += 2; c.contacts += 4; }
             if (zones) { c.physBones += 2; c.transforms += 2 * (1 + SoftZoneSide.Count); }
             // The SDK counts constraints that never ran as one after another.
@@ -968,18 +968,12 @@ namespace lilMCR.SoftPhysics
 
         const int SwingBones = 2;       // the lever and the weight
 
-        static bool Collides(VRCPhysBoneBase pb) { return pb.allowCollision != VRCPhysBoneBase.AdvancedBool.False; }
-
         // One PhysBone that the rig sets up anew, in place of an old one unless that is counted already.
         void Chain(ref SoftCost c, VRCPhysBoneBase old, int bones, int walls, bool replaces)
         {
             var with = new List<VRCPhysBoneColliderBase>();
             if (old != null && old.colliders != null) with.AddRange(old.colliders.FindAll(x => x != null && (!this.walls.Contains(x) || both.Contains(old) && !Splits) && !Replaced(x)));
-            if (old == null || Collides(old))
-            {
-                if (ArmsPush) walls += arms.FindAll(a => a.own == null || !with.Contains(a.own)).Count;
-            }
-            else walls = 0;
+            if (ArmsPush) walls += arms.FindAll(a => a.own == null || !with.Contains(a.own)).Count;
             c.physBones++;
             c.transforms += bones;
             c.checks += (bones - 1) * (with.Count + walls);
