@@ -18,6 +18,12 @@ namespace liltoon_MCR
         public const string ObjectName = MacaronContainer.WorldShadowName;
         public const string CapturePath = "Heading/Direction/Capture";
         public const string ProjectionPath = "Heading/Direction/Projection";
+        // VRChat places the name plate and the chat box above the renderer bounds it measures while the avatar loads, inactive
+        // objects included. The projection volume is far taller than the avatar, so its mesh is stored VolumeScale times
+        // smaller, and Direction.anim gives it its real size RevealDelay seconds after loading. The rest scale stays 1, so
+        // the volume is small whether or not the scale is measured. A power of two keeps the shader's positions exact.
+        public const float VolumeScale = 1024f;
+        public const float RevealDelay = 2f;
         GameObject avatar;
         List<MacaronContainer.LegacyObjectInfo> legacyRootObjects = new List<MacaronContainer.LegacyObjectInfo>();
         bool legacyDirty = true;
@@ -416,6 +422,7 @@ namespace liltoon_MCR
             material.SetTexture("_ShadowMap", rt);
             material.SetFloat("_CaptureKey", captureKey);
             material.SetFloat("_Extent", extent); material.SetFloat("_Near", near); material.SetFloat("_Far", far);
+            material.SetFloat("_VolumeScale", VolumeScale);
             material.SetFloat("_Strength", strength); material.SetFloat("_Softness", softness);
             if(tint.HasValue) material.SetColor("_Tint", tint.Value);
             material.SetFloat("_Bias", Mathf.Max(0.008f, extent / resolution * 3));
@@ -479,7 +486,8 @@ namespace liltoon_MCR
             renderer.allowOcclusionWhenDynamic = false;
             renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off; renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on.
+            // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on
+            // (Projection after RevealDelay, together with its real size).
             // If animations do not run on this avatar (e.g. blocked by Safety), the capture camera and volume stay off.
             capture.SetActive(false);
             volume.SetActive(false);
@@ -500,23 +508,83 @@ namespace liltoon_MCR
             return module.Find(ProjectionPath) ?? module.Find("Projection");
         }
 
-        // Direction.anim: switch clip that activates the "Projection" child (path relative to Direction).
+        // Direction.anim: switch clip that activates "Capture" and "Projection" (paths relative to Direction).
         static UnityEditor.Animations.AnimatorController DirectionController(string folder)
         {
             var clip = new AnimationClip { name = "Direction" };
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Capture", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
+            SetReveal(clip, "Projection", Vector3.one);
             AssetDatabase.CreateAsset(clip, folder + "/Direction.anim");
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/Direction.controller");
-            var state = controller.layers[0].stateMachine.AddState("Direction");
-            state.motion = clip; state.writeDefaultValues = false;
-            controller.layers[0].stateMachine.defaultState = state;
+            AddDirectionState(controller, clip);
             return controller;
+        }
+
+        static void AddDirectionState(UnityEditor.Animations.AnimatorController controller, AnimationClip clip)
+        {
+            var machine = controller.layers[0].stateMachine;
+            var state = machine.AddState("Direction");
+            state.motion = clip; state.writeDefaultValues = false;
+            machine.defaultState = state;
+        }
+
+        // The volume stays off and small for RevealDelay seconds, then turns on at its real size in the same frame.
+        static void SetReveal(AnimationClip clip, string path, Vector3 rest)
+        {
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), Step(0, 1));
+            for(int i=0;i<3;i++)
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalScale." + "xyz"[i]), Step(rest[i], rest[i] * VolumeScale));
+        }
+
+        static AnimationCurve Step(float before, float after)
+        {
+            return new AnimationCurve(new Keyframe(0, before, 0, float.PositiveInfinity), new Keyframe(RevealDelay, after, float.PositiveInfinity, 0));
+        }
+
+        /// <summary>
+        /// Gives a module made by an earlier version the small volume, on the build copy only: the avatar needs a new
+        /// upload, not a new Create / Update. Same shadow. False when there is nothing to change.
+        /// The new objects are not saved here; NDMF stores everything the built avatar references.
+        /// </summary>
+        public static bool UpgradeForBuild(GameObject avatar)
+        {
+            var module = MacaronContainer.FindWorldShadow(avatar);
+            var projection = module == null ? null : FindProjection(module);
+            if(projection == null) return false;
+            var filter = projection.GetComponent<MeshFilter>();
+            var renderer = projection.GetComponent<MeshRenderer>();
+            var animator = projection.parent.GetComponent<Animator>();
+            var mesh = filter == null ? null : filter.sharedMesh;
+            var material = renderer == null ? null : renderer.sharedMaterial;
+            if(mesh == null || material == null || animator == null) return false;
+            if(!material.HasProperty("_VolumeScale") || material.GetFloat("_VolumeScale") != 1f) return false;
+            // Only the controller this tool makes: one layer whose default state turns the projection on.
+            var controller = animator.runtimeAnimatorController as UnityEditor.Animations.AnimatorController;
+            if(controller == null || controller.layers.Length != 1) return false;
+            var current = controller.layers[0].stateMachine.defaultState;
+            var source = current == null ? null : current.motion as AnimationClip;
+            if(source == null || AnimationUtility.GetEditorCurve(source, EditorCurveBinding.FloatCurve(projection.name, typeof(GameObject), "m_IsActive")) == null) return false;
+
+            var clip = UnityEngine.Object.Instantiate(source); clip.name = source.name;
+            SetReveal(clip, projection.name, projection.localScale);
+            var delayed = new UnityEditor.Animations.AnimatorController { name = controller.name };
+            delayed.AddLayer("Base Layer");
+            AddDirectionState(delayed, clip);
+            var small = UnityEngine.Object.Instantiate(mesh); small.name = mesh.name;
+            var vertices = small.vertices;
+            for(int i=0;i<vertices.Length;i++) vertices[i] /= VolumeScale;
+            small.vertices = vertices; small.RecalculateBounds();
+            var scaled = new Material(material) { name = material.name };
+            scaled.SetFloat("_VolumeScale", VolumeScale);
+            projection.gameObject.SetActive(false);
+            filter.sharedMesh = small; renderer.sharedMaterial = scaled; animator.runtimeAnimatorController = delayed;
+            return true;
         }
 
         static int Layer(string name, int fallback) { int l = LayerMask.NameToLayer(name); return l < 0 ? fallback : l; }
         static Mesh Volume(float e, float n, float f)
         {
+            e /= VolumeScale; n /= VolumeScale; f /= VolumeScale;
             var m = new Mesh { name = "MCR Shadow Volume" };
             m.vertices = new[] {new Vector3(-e,-e,n),new Vector3(e,-e,n),new Vector3(e,e,n),new Vector3(-e,e,n),
                 new Vector3(-e,-e,f),new Vector3(e,-e,f),new Vector3(e,e,f),new Vector3(-e,e,f)};
