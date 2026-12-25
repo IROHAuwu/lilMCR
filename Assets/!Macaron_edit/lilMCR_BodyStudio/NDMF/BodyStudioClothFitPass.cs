@@ -203,6 +203,8 @@ namespace lilMCR.BodyStudio
             public float[] OrigClearance;
             public BodySurfaceAnchor[] OrigBodyAnchor;    // invalid where no body surface is near
             public float MeanPositiveClearance;
+            public float[] WeldOrigDist;                  // per weld, filled by the first FindContacts and shared by all poses
+            public Vector3[] WeldRestPos;
             public BodyClothGraph Graph;
             public Matrix4x4[] PreBlendedMats;
             public BodySurfaceBvh LayerBvh;
@@ -218,8 +220,6 @@ namespace lilMCR.BodyStudio
             public Vector3 PostMax;
 
             // One value per weld, filled by FindContacts.
-            public float[] OrigDist;
-            public Vector3[] WeldRestPos;
             public Vector3[] WeldPostPos;
             public Vector3[] ContactNormal;
             public float[] ContactGap;
@@ -635,7 +635,7 @@ namespace lilMCR.BodyStudio
                 Vector3 u = upper.Solved[v];
                 float missing = LayerContactTolerance;
                 if (!EvaluateLayerContact(
-                    in layer, upper.OrigDist[w], in rest.OrigBodyAnchor[v], upper.WeldRestPos[w], upper.WeldPostPos[w] + u,
+                    in layer, rest.WeldOrigDist[w], in rest.OrigBodyAnchor[v], rest.WeldRestPos[w], upper.WeldPostPos[w] + u,
                     in rest.PreBlendedMats[v], in upper.PostBlendedMats[v], settings.epsilonMin, settings.dCap,
                     ContactQueryDistSq(settings.dCap), stack, ref missing, out Vector3 normal))
                     continue;
@@ -751,6 +751,23 @@ namespace lilMCR.BodyStudio
             meanPositive = count > 0 ? (float)(sum / count) : 0f;
         }
 
+        private static void AggregateRestWelds(RestTarget rest)
+        {
+            int[][] weldToVerts = rest.Graph.WeldToVerts;
+            var origDist = new float[weldToVerts.Length];
+            var restPos = new Vector3[weldToVerts.Length];
+            for (int w = 0; w < weldToVerts.Length; w++)
+            {
+                int[] members = weldToVerts[w];
+                float min = rest.OrigClearance[members[0]];
+                for (int m = 1; m < members.Length; m++) min = Mathf.Min(min, rest.OrigClearance[members[m]]);
+                origDist[w] = min;
+                restPos[w] = rest.RestWorldPos[members[0]];
+            }
+            rest.WeldOrigDist = origDist;
+            rest.WeldRestPos = restPos;
+        }
+
         private static void FindContacts(
             PreparedTarget item,
             IReadOnlyList<BodySurfaceBvh> bodyBvhs,
@@ -761,23 +778,11 @@ namespace lilMCR.BodyStudio
             Vector3[] postWorldPos = item.PostWorldPos;
             int wc = graph.WeldCount;
 
-            // Aggregate per-vertex d_orig, rest positions, and post-deform positions to welded super-vertices.
-            var weldOrigDist = new float[wc];
-            var weldRestPos = new Vector3[wc];
+            if (item.Rest.WeldRestPos == null) AggregateRestWelds(item.Rest);
+            float[] weldOrigDist = item.Rest.WeldOrigDist;
+            Vector3[] weldRestPos = item.Rest.WeldRestPos;
             var weldPostPos = new Vector3[wc];
-            for (int w = 0; w < wc; w++)
-            {
-                int[] members = graph.WeldToVerts[w];
-                float minD = item.Rest.OrigClearance[members[0]];
-                for (int m = 1; m < members.Length; m++)
-                {
-                    float d = item.Rest.OrigClearance[members[m]];
-                    if (d < minD) minD = d;
-                }
-                weldOrigDist[w] = minD;
-                weldRestPos[w] = item.Rest.RestWorldPos[members[0]];
-                weldPostPos[w] = postWorldPos[members[0]];
-            }
+            for (int w = 0; w < wc; w++) weldPostPos[w] = postWorldPos[graph.WeldToVerts[w][0]];
 
             var weldNormal = new Vector3[wc];
             var signedGap = new float[wc];
@@ -826,8 +831,6 @@ namespace lilMCR.BodyStudio
                 });
             }
 
-            item.OrigDist = weldOrigDist;
-            item.WeldRestPos = weldRestPos;
             item.WeldPostPos = weldPostPos;
             item.ContactNormal = weldNormal;
             item.ContactGap = signedGap;
@@ -846,8 +849,8 @@ namespace lilMCR.BodyStudio
             BodyClothGraph graph = item.Rest.Graph;
             int vc = item.Rest.RestPos.Length;
             int wc = graph.WeldCount;
-            float[] weldOrigDist = item.OrigDist;
-            Vector3[] weldRestPos = item.WeldRestPos;
+            float[] weldOrigDist = item.Rest.WeldOrigDist;
+            Vector3[] weldRestPos = item.Rest.WeldRestPos;
             Vector3[] weldPostPos = item.WeldPostPos;
             Vector3[] weldNormal = item.ContactNormal;
             float[] signedGap = item.ContactGap;
@@ -939,11 +942,7 @@ namespace lilMCR.BodyStudio
                     if (need > 0f) u[w] += weldNormal[w] * need;
                 }
 
-                BodyClothGuard.ApplyDisplacementSlopeGuard(graph, item.Rest.AllTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
-
-                // Rigid island Kabsch-Procrustes projection (proper rotation det(R) = +1) with host-cloth tethering.
-                // Comes last, so that buttons and buckles follow the cloth where it ends up.
-                BodyClothGuard.ApplyRigidIslandsKabsch(graph, weldRestPos, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.dCap, u);
+                BodyClothGuard.KeepInOnePiece(graph, item.Rest.AllTris, weldRestPos, weldPostPos, weldOrigDist, signedGap, weldNormal, settings, u);
 
                 if (HasInvalidVectors(u))
                 {

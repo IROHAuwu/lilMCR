@@ -601,6 +601,59 @@ public static class BodyStudioChecks
         finally { Object.DestroyImmediate(mesh); }
     }
 
+    // A locked part of a connected sheet stands on a bump. The cloth sewn to it follows and stays out of the skin.
+    static void LockStaysSewn()
+    {
+        const int n = 41; const float cell = .006f;
+        root = new GameObject("BodyChecks_Lock");
+        var sheet = root.AddComponent<MeshRenderer>();
+        var points = new Vector3[n * n];
+        for (int i = 0; i < points.Length; i++) points[i] = new Vector3(i % n * cell, 0, i / n * cell);
+        bool Locked(int x, int y) => x >= 15 && x < 25 && y >= 15 && y < 25;
+        List<int> soft = new List<int>(), hard = new List<int>();
+        for (int y = 0; y < n - 1; y++)
+            for (int x = 0; x < n - 1; x++)
+            {
+                int a = y * n + x;
+                (Locked(x, y) ? hard : soft).AddRange(new[] { a, a + n, a + 1, a + 1, a + n, a + n + 1 });
+            }
+        var mesh = new Mesh { vertices = points, subMeshCount = 2 };
+        try
+        {
+            mesh.SetTriangles(soft, 0); mesh.SetTriangles(hard, 1); mesh.RecalculateNormals();
+            var cloth = BodyClothSettings.Default(); cloth.autoDetectRigidIslands = false;
+            cloth.rigidSubMeshLocks.Add(new RigidSubMeshLock { renderer = sheet, subMeshIndex = 1 });
+            object graph = Call(null, Find("lilMCR.BodyStudio.BodyClothGraph"), "Build", sheet, mesh, points, cloth);
+            var weld = (int[])graph.GetType().GetField("VertToWeld", All).GetValue(graph);
+            var rigid = (bool[])graph.GetType().GetField("IsWeldRigid", All).GetValue(graph);
+            var tris = mesh.triangles;
+            foreach (float bump in new[] { 0f, .012f, 0f })
+            {
+                var rest = new Vector3[n * n]; var clearance = new float[n * n]; var gap = new float[n * n];
+                var normal = new Vector3[n * n]; var u = new Vector3[n * n];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    int w = weld[i];
+                    rest[w] = points[i]; clearance[w] = .003f; normal[w] = Vector3.up;
+                    gap[w] = .01f + (rigid[w] ? bump : 0);
+                    u[w] = normal[w] * gap[w];
+                }
+                Call(null, Find("lilMCR.BodyStudio.BodyClothGuard"), "KeepInOnePiece", graph, tris, rest, rest, clearance, gap, normal, cloth, u);
+                float slope = 0, low = 1, bent = 0;
+                for (int i = 0; i < tris.Length; i++)
+                {
+                    int a = weld[tris[i]], b = weld[tris[i % 3 == 2 ? i - 2 : i + 1]];
+                    float edge = Vector3.Distance(rest[a], rest[b]);
+                    slope = Mathf.Max(slope, Vector3.Distance(u[a], u[b]) / edge);
+                    if (rigid[a] && rigid[b]) bent = Mathf.Max(bent, Mathf.Abs(Vector3.Distance(rest[a] + u[a], rest[b] + u[b]) - edge));
+                    low = Mathf.Min(low, u[a].y);
+                }
+                Require(slope < .42f && low > .009f && bent < 1e-5f, $"bump {bump}: slope {slope}, lowest {low}, rigid part bent by {bent}");
+            }
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
     static void MergeOrder()
     {
         foreach (bool beltFirst in new[] { true, false })
@@ -964,7 +1017,7 @@ public static class BodyStudioChecks
         Require(fitted.sweater - plain.sweater < .003f, $"the charm pushes the sweater {plain} {fitted}");
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
+    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
         FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         OneMenu, OneMenuContainerOff };
 
