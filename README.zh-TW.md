@@ -161,7 +161,7 @@ Assets/!Macaron_edit/
 
 **lilMCR 以 [MIT 授權](LICENSE)開源。** 你可以自由使用、修改、再散布與販售，商用也可以。再散布 lilMCR 或修改版時，請保留作者名稱（**Macaron_uwu**）與授權條文；`lilMCR` 資料夾內的 `LICENSE.txt` 已包含這兩項。
 
-以下第三方內容仍依各自的授權：
+**這份 MIT 只適用於 lilMCR 自己製作的部分。** 以下引用自其他人的內容不包含在內，仍屬於原作者，並依各自的授權：
 
 - **lilToon** — lilxyzw。授權見 [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt)
 - **UzumoreShader** — sigmal00（MIT）。埋入功能參考其構想，實作為 lilMCR 自行撰寫

@@ -161,7 +161,7 @@ Assets/!Macaron_edit/
 
 **lilMCR は [MIT ライセンス](LICENSE)のオープンソースです。** 使用・改変・再配布・販売は自由で、商用利用もできます。lilMCR や改変版を再配布するときは、作者名（**Macaron_uwu**）とライセンス文を残してください。`lilMCR` フォルダーの `LICENSE.txt` に両方が入っています。
 
-以下のサードパーティー部分には、それぞれのライセンスが適用されます：
+**この MIT ライセンスは、lilMCR が独自に制作した部分にのみ適用されます。** 以下の他の方による部分は対象外で、それぞれの作者とライセンスに従います：
 
 - **lilToon** — lilxyzw。ライセンスは [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt) を参照
 - **UzumoreShader** — sigmal00（MIT）。埋もれ機能はその考え方を参考にしており、実装は lilMCR 独自のものです

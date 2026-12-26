@@ -1,3 +1,18 @@
+lilMCR - License / 授權 / ライセンス
+===============================================================================
+
+The MIT License below covers only what was made for lilMCR.
+Code and assets by other people are NOT covered by it. They stay under their own
+authors' names and licenses, listed at the end of this file.
+
+以下的 MIT 授權只適用於 lilMCR 自己製作的部分。
+引用自其他人的程式與素材不包含在內，仍屬於原作者並依各自的授權，清單在本檔最後。
+
+以下の MIT ライセンスは lilMCR が独自に制作した部分にのみ適用されます。
+他の方のコードや素材は対象外で、それぞれの作者とライセンスに従います（一覧は末尾）。
+
+-------------------------------------------------------------------------------
+
 MIT License
 
 Copyright (c) 2026 Macaron_uwu
@@ -19,3 +34,26 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+Not covered by the license above / 不適用上述授權 / 上記ライセンスの対象外
+-------------------------------------------------------------------------------
+
+Paths start at Assets/!Macaron_edit/. Keep these notices when you redistribute the files.
+
+- lilToon (lilxyzw), MIT
+    lilMCR/LICENSE_lilToon.txt, lilMCR_PCSS/THIRD_PARTY_NOTICES.txt
+- GT7 Tone Mapping (Polyphony Digital Inc.), MIT
+    at the top of lilMCR/mcr_gt7_tone.hlsl
+- UzumoreShader (sigmal00), MIT; detail textures (Poly Haven, ambientCG), CC0 1.0
+    lilMCR/THIRD_PARTY_NOTICES.txt
+- UnityPCSS (Lucas Norr), MIT
+    lilMCR_PCSS/THIRD_PARTY_NOTICES.txt
+- ND Parameter Compressor (sakuraimikoto33), Laura's Param Compressor (Laura), MIT
+    lilMCR_ParamCompressor/THIRD_PARTY_NOTICES.txt
+- OKLab and sRGB gamut clipping (Björn Ottosson), MIT
+    lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt, lilMCR_EdgeFade/THIRD_PARTY_NOTICES.txt
+- PhotoCraft (ArtCraft Team and the PhotoCraft contributors), MIT; Lucide icons, ISC; Feather icons (Cole Bemis), MIT
+    lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt
+- Walk and run motions (Microsoft Rocketbox), MIT
+    lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt

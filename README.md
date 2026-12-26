@@ -161,7 +161,7 @@ Every tool UI supports **English, 繁體中文, 日本語, and 한국어**, foll
 
 **lilMCR is open source under the [MIT License](LICENSE).** You may use, modify, redistribute, and sell it, including in commercial work. When you redistribute lilMCR or a modified version, keep the author's name (**Macaron_uwu**) and the license text; the `LICENSE.txt` in the `lilMCR` folder already contains both.
 
-The third-party parts below keep their own licenses:
+**This MIT License covers only what was made for lilMCR.** The parts below are by other people: they are not covered by it and stay under their own authors' names and licenses.
 
 - **lilToon** by lilxyzw. See [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt)
 - **UzumoreShader** by sigmal00 (MIT). The Uzumore feature follows its concept; the implementation in lilMCR is its own

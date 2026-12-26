@@ -30,6 +30,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
+GT7 Tone Mapping (mcr_gt7_tone.hlsl)
+
+Adapted from the GT7 reference implementation by Polyphony Digital Inc., Copyright (c) 2025 Polyphony Digital Inc.,
+MIT License. The full license text is at the top of mcr_gt7_tone.hlsl.
+
+----------------------------------------------------------------------------------------------------
 Skin / Material Detail Textures (Textures/MCR_*.png)
 
 - MCR_StockingDetail.png: Derived from "Cotton Jersey" (cotton_jersey) by Poly Haven
