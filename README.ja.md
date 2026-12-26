@@ -159,6 +159,10 @@ Assets/!Macaron_edit/
 
 ## ✦ ライセンス・クレジット
 
+**lilMCR は [MIT ライセンス](LICENSE)のオープンソースです。** 使用・改変・再配布・販売は自由で、商用利用もできます。lilMCR や改変版を再配布するときは、作者名（**Macaron_uwu**）とライセンス文を残してください。`lilMCR` フォルダーの `LICENSE.txt` に両方が入っています。
+
+以下のサードパーティー部分には、それぞれのライセンスが適用されます：
+
 - **lilToon** — lilxyzw。ライセンスは [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt) を参照
 - **UzumoreShader** — sigmal00（MIT）。埋もれ機能はその考え方を参考にしており、実装は lilMCR 独自のものです
 - **ND Parameter Compressor** — sakuraimikoto33（MIT）。Laura's Param Compressor（MIT）がベースです
