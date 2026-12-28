@@ -1567,6 +1567,32 @@ namespace lilMCR.FaceFix
             }
         }
 
+        // Bounds of points with the arithmetic of UnityEngine.Bounds.Encapsulate, rounding included, without its chain of struct copies.
+        struct PointBounds
+        {
+            bool any;
+            float cx, cy, cz, ex, ey, ez;
+
+            public void Add(Vector3 p)
+            {
+                if (!any) { any = true; cx = p.x; cy = p.y; cz = p.z; return; }
+                Grow(ref cx, ref ex, p.x);
+                Grow(ref cy, ref ey, p.y);
+                Grow(ref cz, ref ez, p.z);
+            }
+
+            public float Diagonal => (new Vector3(ex, ey, ez) * 2f).magnitude;
+
+            static void Grow(ref float center, ref float extent, float p)
+            {
+                float min = center - extent, max = center + extent;
+                if (!(min < p)) min = p;
+                if (!(max > p)) max = p;
+                extent = (max - min) * 0.5f;
+                center = min + extent;
+            }
+        }
+
         static bool ClassifyHideOrRetract(Vector3[] restVerts, Vector3[] deltaV, int[] moved, int movedLength, FaceFixMeshCache c)
         {
             float moveThresh = 5e-4f * c.localUnitsPerMeter;
@@ -1583,9 +1609,8 @@ namespace lilMCR.FaceFix
             int retractCount = 0;
             int protrudeCount = 0;
             float sumFwd = 0f;
-            Bounds restBounds = new Bounds();
-            Bounds defBounds = new Bounds();
-            bool initBounds = false;
+            var restBounds = new PointBounds();
+            var defBounds = new PointBounds();
             var movedVert = new bool[deltaV.Length];
 
             for (int k = 0; k < movedLength; k++)
@@ -1600,17 +1625,8 @@ namespace lilMCR.FaceFix
                 else if (fwd > toggleThresh) protrudeCount++;
                 Vector3 rp = restVerts[i];
                 Vector3 dp = rp + deltaV[i];
-                if (!initBounds)
-                {
-                    restBounds = new Bounds(rp, Vector3.zero);
-                    defBounds = new Bounds(dp, Vector3.zero);
-                    initBounds = true;
-                }
-                else
-                {
-                    restBounds.Encapsulate(rp);
-                    defBounds.Encapsulate(dp);
-                }
+                restBounds.Add(rp);
+                defBounds.Add(dp);
             }
 
             if (movedCount < 3 || movedCount > restVerts.Length * 0.25f) return false;
@@ -1618,8 +1634,8 @@ namespace lilMCR.FaceFix
             if ((float)dominantCount / movedCount >= 0.80f
                 && Mathf.Abs(sumFwd / movedCount) >= 0.006f * c.localUnitsPerMeter)
                 return true;
-            float restDiag = restBounds.size.magnitude;
-            float defDiag = defBounds.size.magnitude;
+            float restDiag = restBounds.Diagonal;
+            float defDiag = defBounds.Diagonal;
             float maxDiag = Mathf.Max(restDiag, defDiag);
             float minDiag = Mathf.Min(restDiag, defDiag);
             if (movedCount >= 4 && maxDiag > 0.002f * c.localUnitsPerMeter
@@ -1627,26 +1643,27 @@ namespace lilMCR.FaceFix
                 return true;
 
             // Triangle-area collapse detects both bilateral 0D point-collapse and 1D line-collapse.
-            if (c.triangles != null && c.restTriAreas != null)
+            int[] triangles = c.triangles;
+            float[] restTriAreas = c.restTriAreas;
+            if (triangles != null && restTriAreas != null)
             {
-                int triCount = c.restTriAreas.Length;
+                int triCount = restTriAreas.Length;
                 int tri2 = 0, tri1 = 0;
                 float restA2 = 0f, defA2 = 0f;
                 float restA1 = 0f, defA1 = 0f;
-                for (int t = 0; t < triCount; t++)
+                for (int t = 0, b = 0; t < triCount; t++, b += 3)
                 {
-                    int b = t * 3;
-                    int i0 = c.triangles[b];
-                    int i1 = c.triangles[b + 1];
-                    int i2 = c.triangles[b + 2];
-                    int mv = (movedVert[i0] ? 1 : 0) + (movedVert[i1] ? 1 : 0) + (movedVert[i2] ? 1 : 0);
-                    if (mv == 0) continue;
+                    int i0 = triangles[b];
+                    int i1 = triangles[b + 1];
+                    int i2 = triangles[b + 2];
+                    bool m0 = movedVert[i0], m1 = movedVert[i1], m2 = movedVert[i2];
+                    if (!m0 && !m1 && !m2) continue;
                     Vector3 q0 = restVerts[i0] + deltaV[i0];
                     Vector3 q1 = restVerts[i1] + deltaV[i1];
                     Vector3 q2 = restVerts[i2] + deltaV[i2];
                     float dA = 0.5f * Vector3.Cross(q1 - q0, q2 - q0).magnitude;
-                    float rA = c.restTriAreas[t];
-                    if (mv >= 2)
+                    float rA = restTriAreas[t];
+                    if (m0 ? m1 || m2 : m1 && m2)
                     {
                         tri2++;
                         restA2 += rA;
@@ -1671,8 +1688,9 @@ namespace lilMCR.FaceFix
             {
                 int wn = c.weldedCount;
                 var movedWeld = new bool[wn];
-                for (int i = 0; i < deltaV.Length; i++)
+                for (int k = 0; k < movedLength; k++)
                 {
+                    int i = moved[k];
                     if (movedVert[i]) movedWeld[c.vertexToWeld[i]] = true;
                 }
                 var visited = new bool[wn];
@@ -1684,9 +1702,8 @@ namespace lilMCR.FaceFix
                     if (!movedWeld[seed] || visited[seed]) continue;
                     visited[seed] = true;
                     queue.Enqueue(seed);
-                    Bounds iRest = new Bounds();
-                    Bounds iDef = new Bounds();
-                    bool iInit = false;
+                    var iRest = new PointBounds();
+                    var iDef = new PointBounds();
                     int iVerts = 0;
                     while (queue.Count > 0)
                     {
@@ -1699,8 +1716,8 @@ namespace lilMCR.FaceFix
                             iVerts++;
                             Vector3 rp = restVerts[vi];
                             Vector3 dp = rp + deltaV[vi];
-                            if (!iInit) { iRest = new Bounds(rp, Vector3.zero); iDef = new Bounds(dp, Vector3.zero); iInit = true; }
-                            else { iRest.Encapsulate(rp); iDef.Encapsulate(dp); }
+                            iRest.Add(rp);
+                            iDef.Add(dp);
                         }
                         var nbrs = c.weldNeighbors[cur];
                         for (int k = 0; k < nbrs.Count; k++)
@@ -1710,8 +1727,8 @@ namespace lilMCR.FaceFix
                         }
                     }
                     if (iVerts < 3) continue;
-                    float ir = iRest.size.magnitude;
-                    float id = iDef.size.magnitude;
+                    float ir = iRest.Diagonal;
+                    float id = iDef.Diagonal;
                     float iMax = Mathf.Max(ir, id);
                     float iMin = Mathf.Min(ir, id);
                     if (iMax > minIslandSpan && iMin <= 0.15f * iMax) collapsedIslandVerts += iVerts;
