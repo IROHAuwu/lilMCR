@@ -426,7 +426,7 @@ namespace lilMCR.EdgeFade
         {
             var source = new bool[R * R];
             for (int i = 0; i < source.Length; i++) source[i] = edges != null ? edges[i] : !inside[i];
-            var dist = Edt(source, R);
+            var dist = Edt(source, R, inside);
             var label = Label(inside, R, R, out int count);
             var maxD = new float[count];
             var hasEdge = new bool[count];
@@ -458,39 +458,48 @@ namespace lilMCR.EdgeFade
             return fade;
         }
 
-        /// <summary>Exact Euclidean distance (pixels) to the nearest source pixel (Felzenszwalb &amp; Huttenlocher).</summary>
-        internal static float[] Edt(bool[] source, int R)
+        /// <summary>
+        /// Exact Euclidean distance (pixels) to the nearest source pixel (Felzenszwalb &amp; Huttenlocher), for the
+        /// wanted pixels only; the other values have no meaning.
+        /// </summary>
+        internal static float[] Edt(bool[] source, int R, bool[] wanted)
         {
-            const double INF = 1e20;
-            var g = new double[R * R];
-            for (int i = 0; i < g.Length; i++) g[i] = source[i] ? 0.0 : INF;
-            var f = new double[R]; var d = new double[R]; var v = new int[R]; var z = new double[R + 1];
-            void Pass(int start, int stride)
+            // Down and up along the columns, row by row: the vertical distance.
+            var o = new float[R * R];
+            for (int i = 0; i < o.Length; i++) o[i] = source[i] ? 0f : i >= R ? o[i - R] + 1f : float.PositiveInfinity;
+            for (int i = o.Length - R - 1; i >= 0; i--) if (o[i + R] + 1f < o[i]) o[i] = o[i + R] + 1f;
+            // Every squared distance is an integer, so the comparisons below are exact.
+            var f = new double[R]; var v = new int[R]; var z = new double[R];
+            for (int start = 0; start < o.Length; start += R)
             {
-                for (int q = 0; q < R; q++) f[q] = g[start + q * stride];
-                int k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
-                for (int q = 1; q < R; q++)
-                {
-                    double s = ((f[q] + (double)q * q) - (f[v[k]] + (double)v[k] * v[k])) / (2.0 * q - 2.0 * v[k]);
-                    while (s <= z[k])
-                    {
-                        k--;
-                        s = ((f[q] + (double)q * q) - (f[v[k]] + (double)v[k] * v[k])) / (2.0 * q - 2.0 * v[k]);
-                    }
-                    k++; v[k] = q; z[k] = s; z[k + 1] = INF;
-                }
-                k = 0;
+                int first = 0, last = R - 1;
+                while (first < R && !wanted[start + first]) first++;
+                if (first == R) continue;
+                while (!wanted[start + last]) last--;
+                int n = 0;
                 for (int q = 0; q < R; q++)
                 {
-                    while (z[k + 1] < q) k++;
-                    d[q] = (double)(q - v[k]) * (q - v[k]) + f[v[k]];
+                    float h = o[start + q];
+                    if (float.IsInfinity(h)) continue;
+                    double fq = (double)h * h, s = double.NegativeInfinity;
+                    while (n > 0)
+                    {
+                        int p = v[n - 1];
+                        s = ((fq + (double)q * q) - (f[n - 1] + (double)p * p)) / (2.0 * q - 2.0 * p);
+                        if (s > z[n - 1]) break;
+                        n--;
+                        s = double.NegativeInfinity;
+                    }
+                    v[n] = q; f[n] = fq; z[n] = s; n++;
                 }
-                for (int q = 0; q < R; q++) g[start + q * stride] = d[q];
+                if (n == 0) continue;
+                int k = 0;
+                for (int q = first; q <= last; q++)
+                {
+                    while (k + 1 < n && z[k + 1] < q) k++;
+                    if (wanted[start + q]) o[start + q] = (float)Math.Sqrt((double)(q - v[k]) * (q - v[k]) + f[k]);
+                }
             }
-            for (int x = 0; x < R; x++) Pass(x, R);
-            for (int y = 0; y < R; y++) Pass(y * R, 1);
-            var o = new float[R * R];
-            for (int i = 0; i < g.Length; i++) o[i] = g[i] >= INF * 0.5 ? float.PositiveInfinity : (float)Math.Sqrt(g[i]);
             return o;
         }
 
