@@ -38,7 +38,6 @@ namespace lilMCR.SoftPhysics
         public Transform top;               // highest bone that belongs to this side only
         public Transform main;              // PhysBone root
         public Transform tip;               // next joint, null when the main bone is the last one
-        public Vector3 axis;                // main bone direction in its local space
         public SoftSide shape;
         public Transform weight;            // build only: what the PhysBone moves
         public Vector3 middle, middleLocal; // where that weight rests, world space and on the main bone
@@ -237,8 +236,8 @@ namespace lilMCR.SoftPhysics
                 // A chain that starts below the first moving joint is an accessory (a ribbon on the chest), not the main bone.
                 Transform root = pb.GetRootTransform();
                 if (l && r) plan.both.Add(pb);
-                else if (l && plan.CarriesSkin(plan.left, root, skin)) plan.left.own.Add(pb);
-                else if (r && plan.CarriesSkin(plan.right, root, skin)) plan.right.own.Add(pb);
+                else if (l && plan.CarriesSkin(plan.left, root)) plan.left.own.Add(pb);
+                else if (r && plan.CarriesSkin(plan.right, root)) plan.right.own.Add(pb);
             }
 
             if (!plan.Measure(plan.left, skin) || !plan.Measure(plan.right, skin)) return plan.Fail(SoftIssue.NoSkin);
@@ -679,10 +678,10 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>True when at least a third of this side's skin hangs on the given bone or its children.</summary>
-        bool CarriesSkin(SoftSidePlan side, Transform root, SoftSkin skin)
+        bool CarriesSkin(SoftSidePlan side, Transform root)
         {
             if (root == null || !side.bones.Contains(root)) return false;
-            Dictionary<Transform, float> load = Load(skin);
+            Dictionary<Transform, float> load = Load();
             float all = 0f, under = 0f;
             foreach (KeyValuePair<Transform, float> e in load)
             {
@@ -695,7 +694,7 @@ namespace lilMCR.SoftPhysics
 
         Dictionary<Transform, float> loadCache;
 
-        Dictionary<Transform, float> Load(SoftSkin skin)
+        Dictionary<Transform, float> Load()
         {
             if (loadCache != null) return loadCache;
             loadCache = new Dictionary<Transform, float>();
@@ -718,7 +717,7 @@ namespace lilMCR.SoftPhysics
 
         bool Measure(SoftSidePlan side, SoftSkin skin)
         {
-            Dictionary<Transform, float> load = Load(skin);
+            Dictionary<Transform, float> load = Load();
             side.main = null;
             foreach (VRCPhysBoneBase pb in side.own)
             {
@@ -799,9 +798,6 @@ namespace lilMCR.SoftPhysics
                     if (e.Key.IsChildOf(c)) sum += e.Value;
                 if (sum > heavy) { heavy = sum; side.tip = c; }
             }
-            side.axis = side.tip != null
-                ? side.tip.localPosition.normalized
-                : side.main.InverseTransformDirection(frame.rotation * (new Vector3(middle.x, middle.y, front) - pivot)).normalized;
             return true;
         }
 

@@ -25,13 +25,13 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>Distance along the ray to its surface, about. Negative when the ray misses it.</summary>
-        public float Hit(Ray ray, float more, out float along)
+        public float Hit(Ray ray, float more)
         {
             // Closest points of the ray and the middle line.
             Vector3 d = b - a, w = ray.origin - a;
             float dd = Vector3.Dot(d, d), rd = Vector3.Dot(ray.direction, d), wd = Vector3.Dot(w, d), wr = Vector3.Dot(w, ray.direction);
             float below = dd - rd * rd;
-            along = dd > 1e-12f && below > 1e-9f * dd ? Mathf.Clamp01((wd - rd * wr) / below) : 0f;
+            float along = dd > 1e-12f && below > 1e-9f * dd ? Mathf.Clamp01((wd - rd * wr) / below) : 0f;
             Vector3 p = a + along * d;
             float t = Vector3.Dot(p - ray.origin, ray.direction), r = Mathf.Lerp(ra, rb, along) + more;
             float miss = (ray.origin + t * ray.direction - p).magnitude;
@@ -481,7 +481,7 @@ namespace lilMCR.SoftPhysics
             bool side = false;
             void Try(SoftBar b, SoftPart what, bool rightSide)
             {
-                float t = b.Hit(r, 0f, out _);
+                float t = b.Hit(r, 0f);
                 if (t < 0f || t >= best) return;
                 best = t;
                 found = what;
@@ -672,7 +672,7 @@ namespace lilMCR.SoftPhysics
             {
                 Vector3 p = sim.Settled(s);
                 float ball = (s ? plan.right : plan.left).ball;
-                float t = new SoftBar { a = p, b = p, ra = ball, rb = ball }.Hit(r, lift, out _);
+                float t = new SoftBar { a = p, b = p, ra = ball, rb = ball }.Hit(r, lift);
                 if (t < 0f || (best >= 0f && t >= best)) continue;
                 best = t;
                 normal = (r.GetPoint(t) - p).normalized;

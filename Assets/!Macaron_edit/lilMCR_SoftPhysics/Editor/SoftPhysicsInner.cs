@@ -21,7 +21,6 @@ namespace lilMCR.SoftPhysics
         const float Closed = 0.2f, Open = 0.5f;     // depth of the valley, of the radius: clothes span it up to here, a contact from here on
 
         public float half;                          // the grid from its center to its edges
-        public Vector2 right;                       // how much higher and further in front than the left mark the right one is
         /// <summary>Left half, then right half; across: height, down: depth.</summary>
         readonly float[] distance = new float[2 * Cells * Cells], share = new float[2 * Cells * Cells], open = new float[2 * Cells * Cells];
         Texture2D picture;
@@ -294,7 +293,7 @@ namespace lilMCR.SoftPhysics
         /// <param name="middle">Where the skins of both sides meet, across, in the chest's frame.</param>
         public static SoftInner Of(SoftPlan plan, float middle, float scale)
         {
-            Vector3 mark = plan.left.Mark, other = plan.right.Mark - mark;
+            Vector3 mark = plan.left.Mark;
             float radius = Mathf.Max(1e-4f, 0.5f * (plan.left.Size + plan.right.Size));
             var center = new Vector3(middle, mark.y, mark.z);
             Quaternion turn = Quaternion.Inverse(plan.frame.rotation);
@@ -326,7 +325,7 @@ namespace lilMCR.SoftPhysics
             }
 
             float unit = radius / scale;
-            var result = new SoftInner { half = Wide * unit, right = new Vector2(other.y, other.z) / scale };
+            var result = new SoftInner { half = Wide * unit };
             float[] depth = Depth(all);
             result.Side(all, 0, depth, 1f, unit);
             result.Side(all, 1, depth, 1f, unit);
