@@ -16,6 +16,16 @@ namespace liltoon_MCR.ColorChanger
         public readonly List<int> wrapped = new List<int>();
 
         public bool Empty { get { return tris.Count == 0; } }
+
+        public void Reserve(int corners)
+        {
+            int total = uv.Count + corners;
+            if(uv.Capacity >= total) return;
+            total = Math.Max(total, uv.Capacity * 2);     // one mesh after another
+            uv.Capacity = attrA.Capacity = attrB.Capacity = total;
+            tris.Capacity = Math.Max(tris.Capacity, total);
+        }
+
         public bool Wraps { get { return wrapped.Count > 0; } }
 
         // The wrapped copies come first: a triangle that really lies on a texel is drawn over them.

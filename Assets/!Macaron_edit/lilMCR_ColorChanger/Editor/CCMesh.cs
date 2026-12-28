@@ -448,6 +448,7 @@ namespace liltoon_MCR.ColorChanger
             Vector4 st = MainST(s.material);
             Vector2 sc = new Vector2(st.x, st.y), of = new Vector2(st.z, st.w);
             Texture main = s.material != null ? CCMaterials.MainTex(s.material) : null;
+            if(triFilter == null && triIndexFilter == null) dst.Reserve(t.Length);
             bool repeatU = main != null && main.wrapModeU == TextureWrapMode.Repeat, repeatV = main != null && main.wrapModeV == TextureWrapMode.Repeat;
             for(int i = 0; i + 2 < t.Length; i += 3)
             {
