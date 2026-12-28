@@ -185,7 +185,7 @@ namespace Chromaloom
                 foreach(int i in g.activeSlots)
                     liltoon_MCR.MacaronPreviewCoordinator.RemovePropertyBlockLayer(mesh,i,MpbLayerId);
             }
-            g.activeSlots.Clear();SyncDirectPreview();SceneView.RepaintAll();
+            g.activeSlots.Clear();SceneView.RepaintAll();
         }
         void Clear(){
             suspendedByCoordinator=false;
@@ -227,7 +227,6 @@ namespace Chromaloom
                 },MpbLayerPriority);
                 g.activeSlots.Add(i);
             }
-            if(!hasDirectPreviewExclusion)SyncDirectPreview();
             SceneView.RepaintAll();EditorApplication.QueuePlayerLoopUpdate();
         }
         // Lazily prepare visible PSD channels for this material only. Unity can import a flattened

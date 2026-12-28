@@ -325,7 +325,7 @@ namespace Chromaloom
         // MacaronPreviewCoordinator automatically mirrors per-slot MaterialPropertyBlocks onto active NDMF
         // preview proxy renderers, so Photo Craft previews live on Body Studio / MA deformed avatars without
         // excluding the avatar from NDMF preview.
-        bool previewVisible,hasDirectPreviewExclusion,suspendedByCoordinator;
+        bool previewVisible,suspendedByCoordinator;
 
         [InitializeOnLoadMethod]
         static void RegisterPreviewCoordinator()
@@ -353,7 +353,7 @@ namespace Chromaloom
         static bool IsAnyPreviewActive()
         {
             foreach(var w in s_instances)
-                if(w!=null&&(w.suspendedByCoordinator||w.hasDirectPreviewExclusion||w.groups.Exists(g=>g.activeSlots.Count!=0)))
+                if(w!=null&&(w.suspendedByCoordinator||w.groups.Exists(g=>g.activeSlots.Count!=0)))
                     return true;
             return false;
         }
@@ -376,11 +376,9 @@ namespace Chromaloom
         }
         void SuspendPreview()
         {
-            if(suspendedByCoordinator){ReleaseDirectPreview();return;}
-            if(!hasDirectPreviewExclusion&&!groups.Exists(g=>g.activeSlots.Count!=0))return;
+            if(suspendedByCoordinator||!groups.Exists(g=>g.activeSlots.Count!=0))return;
             suspendedByCoordinator=true;
             foreach(var g in groups)Restore(g);
-            ReleaseDirectPreview();
         }
         void ResumePreview()
         {
@@ -393,29 +391,14 @@ namespace Chromaloom
                 try{Preview(g);}
                 catch(Exception e){message=e.GetBaseException().Message;failed=true;}
             }
-            SyncDirectPreview();
             Repaint();
-        }
-
-        void ReleaseDirectPreview()
-        {
-            hasDirectPreviewExclusion=false;
-            MacaronPreviewCoordinator.ReleaseNdmfAvatarExclusion(this);
-        }
-        void SyncDirectPreview()
-        {
-            if(!previewVisible||suspendedByCoordinator||!mesh||compare||EditorApplication.isPlayingOrWillChangePlaymode||
-               !groups.Exists(g=>g.activeSlots.Count!=0)){
-                ReleaseDirectPreview();
-                return;
-            }
         }
 
         bool hairWarning;
         void OnFocus(){InvalidateMeshCache();PauseHair();}
         void OnBecameVisible(){PauseHair();}
         void OnBecameInvisible(){ResumeHair();}
-        void PauseHair(){previewVisible=true;PauseHairPlugin();SyncDirectPreview();}
+        void PauseHair(){previewVisible=true;PauseHairPlugin();}
         // Shared with Color Changer: the Sheer Hair preview stays off while either tool is open.
         void PauseHairPlugin()
         {
@@ -425,7 +408,7 @@ namespace Chromaloom
         }
         void ResumeHair()
         {
-            previewVisible=false;ReleaseDirectPreview();
+            previewVisible=false;
             Exception e;
             if(!MacaronHairPreviewPause.Release(this,out e))ReportHair(e);
         }
