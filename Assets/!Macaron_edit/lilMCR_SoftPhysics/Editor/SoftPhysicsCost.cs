@@ -1,5 +1,4 @@
 #if LILMCR_VRCSDK_AVATARS
-using System;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Dynamics.Constraint;
