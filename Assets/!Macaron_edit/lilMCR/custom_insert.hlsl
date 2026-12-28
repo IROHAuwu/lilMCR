@@ -198,7 +198,7 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 #if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
     #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL mcrMeshPositionOS = positionOS; MCR_INDENT_DEPTH_STEP(mcrMeshPositionOS)
 #elif MCR_UZU_COMPILED
-    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL Macaron_UzumoreOS(input.normalOS, uvMain, positionOS);
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL Macaron_UzumoreOS(uvMain, positionOS);
 #elif defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL MCR_INDENT_DEPTH_STEP(positionOS)
 #endif
@@ -2835,7 +2835,7 @@ float MCR_UzuBackWeight(float3 forward)
     return 1.0 - behind * saturate(_MCR_UzuBackReject);
 }
 
-void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
+void Macaron_UzumoreOS(float2 uvMain, inout float4 positionOS)
 {
 #if MCR_UZU_COMPILED
     [branch]
