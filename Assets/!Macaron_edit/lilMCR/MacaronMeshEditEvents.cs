@@ -444,7 +444,14 @@ namespace liltoon_MCR
             float reach = 0f;
             foreach (Vector3[] list in positions)
                 if (list != null)
-                    foreach (Vector3 p in list) reach = Mathf.Max(reach, Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y), Mathf.Abs(p.z)));
+                    foreach (Vector3 p in list)
+                    {
+                        // Mathf.Max with three values allocates an array on every call.
+                        float m = Mathf.Abs(p.x), y = Mathf.Abs(p.y), z = Mathf.Abs(p.z);
+                        if (y > m) m = y;
+                        if (z > m) m = z;
+                        reach = Mathf.Max(reach, m);
+                    }
             return perUnit / Mathf.Clamp(reach, 1e-6f, 1f);
         }
     }
