@@ -13,7 +13,7 @@ namespace liltoon_MCR.NeckSeam
         public float[] Amount;
         public bool[] Covered;
         public readonly List<Hit> Hits = new List<Hit>();
-        public int[] PadFrom;
+        public readonly List<KeyValuePair<int, int>> Padding = new List<KeyValuePair<int, int>>();    // texel, the hit it copies
         public NeckField Field;
 
         // Per-vertex values interpolated over the texel's triangle. Values outside the working region are zero.
@@ -40,9 +40,7 @@ namespace liltoon_MCR.NeckSeam
 
         internal void Pad<T>(T[] pixels)
         {
-            if (PadFrom == null) return;
-            for (int i = 0; i < pixels.Length; i++)
-                if (PadFrom[i] >= 0) pixels[i] = pixels[PadFrom[i]];
+            foreach (var p in Padding) pixels[p.Key] = pixels[p.Value];
         }
     }
 
@@ -73,39 +71,57 @@ namespace liltoon_MCR.NeckSeam
             var uvs = new Vector2[vertices];
             for (int v = 0; v < vertices; v++) uvs[v] = look.MainUV(field.UV[v]);
             var tris = field.Triangles;
-            for (int t = 0; t + 2 < tris.Length; t += 3)
+            int minX = 0, maxX = width - 1, minY = 0, maxY = height - 1;
+            // The triangles away from the seam only stop the padding, so they are drawn second and only around the texels found first.
+            for (int pass = 0; pass < 2; pass++)
             {
-                int a = tris[t], b = tris[t + 1], c = tris[t + 2];
-                Vector2 pa = uvs[a], pb = uvs[b], pc = uvs[c];
-                bool affected = Mathf.Max(amount[a], Mathf.Max(amount[b], amount[c])) > 1e-4f;
-                bool inside = InTile(pa) && InTile(pb) && InTile(pc);
-                if (affected && !inside)
-                    throw new ArgumentException(NeckText.Pick("接縫附近的 UV 套用材質縮放與偏移後，必須落在 0–1 範圍內。",
-                        "Seam UVs must stay in the 0–1 tile after material tiling and offset.",
-                        "境界付近の UV はマテリアルのタイリング・オフセット適用後に 0–1 に収まる必要があります。",
-                        "타일링과 오프셋 적용 후 경계 근처 UV는 0–1 범위여야 합니다."));
-                if (!inside) continue;
-                Vector2 ab = pb - pa, ac = pc - pa;
-                float det = Cross(ab, ac);
-                if (Mathf.Abs(det) < 1e-12f) continue;
-                int left = First(pa.x, pb.x, pc.x, width), right = Last(pa.x, pb.x, pc.x, width);
-                int bottom = First(pa.y, pb.y, pc.y, height), top = Last(pa.y, pb.y, pc.y, height);
-                for (int y = bottom; y <= top; y++)
-                    for (int x = left; x <= right; x++)
+                if (pass == 1)
+                {
+                    if (cov.Hits.Count == 0) break;
+                    minX = width; maxX = -1; minY = height; maxY = -1;
+                    foreach (var h in cov.Hits)
                     {
-                        Vector2 ap = new Vector2((x + 0.5f) / width, (y + 0.5f) / height) - pa;
-                        float v = Cross(ap, ac) / det, w = Cross(ab, ap) / det, u = 1f - v - w;
-                        if (u < -1e-6f || v < -1e-6f || w < -1e-6f) continue;
-                        int pixel = y * width + x;
-                        cov.Covered[pixel] = true;
-                        if (!affected) continue;
-                        float here = Mathf.Clamp01(u * amount[a] + v * amount[b] + w * amount[c]);
-                        if (here <= 1e-4f || here <= cov.Amount[pixel]) continue;
-                        cov.Amount[pixel] = here;
-                        var hit = new NeckCoverage.Hit { Pixel = pixel, A = a, B = b, C = c, WA = u, WB = v, WC = w };
-                        if (hitOf[pixel] >= 0) cov.Hits[hitOf[pixel]] = hit;
-                        else { hitOf[pixel] = cov.Hits.Count; cov.Hits.Add(hit); }
+                        int hx = h.Pixel % width, hy = h.Pixel / width;
+                        minX = Mathf.Min(minX, hx); maxX = Mathf.Max(maxX, hx); minY = Mathf.Min(minY, hy); maxY = Mathf.Max(maxY, hy);
                     }
+                    minX = Mathf.Max(minX - padding, 0); maxX = Mathf.Min(maxX + padding, width - 1);
+                    minY = Mathf.Max(minY - padding, 0); maxY = Mathf.Min(maxY + padding, height - 1);
+                }
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                    Vector2 pa = uvs[a], pb = uvs[b], pc = uvs[c];
+                    bool affected = Mathf.Max(amount[a], Mathf.Max(amount[b], amount[c])) > 1e-4f;
+                    if (affected != (pass == 0)) continue;
+                    bool inside = InTile(pa) && InTile(pb) && InTile(pc);
+                    if (affected && !inside)
+                        throw new ArgumentException(NeckText.Pick("接縫附近的 UV 套用材質縮放與偏移後，必須落在 0–1 範圍內。",
+                            "Seam UVs must stay in the 0–1 tile after material tiling and offset.",
+                            "境界付近の UV はマテリアルのタイリング・オフセット適用後に 0–1 に収まる必要があります。",
+                            "타일링과 오프셋 적용 후 경계 근처 UV는 0–1 범위여야 합니다."));
+                    if (!inside) continue;
+                    Vector2 ab = pb - pa, ac = pc - pa;
+                    float det = Cross(ab, ac);
+                    if (Mathf.Abs(det) < 1e-12f) continue;
+                    int left = Mathf.Max(First(pa.x, pb.x, pc.x, width), minX), right = Mathf.Min(Last(pa.x, pb.x, pc.x, width), maxX);
+                    int bottom = Mathf.Max(First(pa.y, pb.y, pc.y, height), minY), top = Mathf.Min(Last(pa.y, pb.y, pc.y, height), maxY);
+                    for (int y = bottom; y <= top; y++)
+                        for (int x = left; x <= right; x++)
+                        {
+                            Vector2 ap = new Vector2((x + 0.5f) / width, (y + 0.5f) / height) - pa;
+                            float v = Cross(ap, ac) / det, w = Cross(ab, ap) / det, u = 1f - v - w;
+                            if (u < -1e-6f || v < -1e-6f || w < -1e-6f) continue;
+                            int pixel = y * width + x;
+                            cov.Covered[pixel] = true;
+                            if (!affected) continue;
+                            float here = Mathf.Clamp01(u * amount[a] + v * amount[b] + w * amount[c]);
+                            if (here <= 1e-4f || here <= cov.Amount[pixel]) continue;
+                            cov.Amount[pixel] = here;
+                            var hit = new NeckCoverage.Hit { Pixel = pixel, A = a, B = b, C = c, WA = u, WB = v, WC = w };
+                            if (hitOf[pixel] >= 0) cov.Hits[hitOf[pixel]] = hit;
+                            else { hitOf[pixel] = cov.Hits.Count; cov.Hits.Add(hit); }
+                        }
+                }
             }
             if (cov.Hits.Count == 0)
                 throw new InvalidOperationException(NeckText.Pick("此解析度下沒有任何貼圖像素落在接縫範圍內。請提高解析度、加寬融合寬度或檢查材質槽。",
@@ -130,7 +146,6 @@ namespace liltoon_MCR.NeckSeam
             for (int i = 0; i < owner.Length; i++) owner[i] = -1;
             var ring = new List<int>(cov.Hits.Count);
             foreach (var h in cov.Hits) { owner[h.Pixel] = h.Pixel; ring.Add(h.Pixel); }
-            bool grew = false;
             for (int step = 0; step < padding && ring.Count > 0; step++)
             {
                 var outer = new List<int>();
@@ -145,14 +160,11 @@ namespace liltoon_MCR.NeckSeam
                         if (cov.Covered[q] || owner[q] >= 0) continue;
                         owner[q] = owner[p];
                         outer.Add(q);
-                        grew = true;
+                        cov.Padding.Add(new KeyValuePair<int, int>(q, owner[p]));
                     }
                 }
                 ring = outer;
             }
-            if (!grew) return;
-            for (int i = 0; i < owner.Length; i++) if (cov.Covered[i]) owner[i] = -1;
-            cov.PadFrom = owner;
         }
 
         // gains: per vertex, log of the per-channel factor each texel is multiplied by.
