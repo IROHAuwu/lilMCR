@@ -187,8 +187,6 @@ namespace lilMCR.PCSS
             public int Materials;
             public int LightId;
             public List<string> Missing;
-            /// <summary>Other avatars / objects in the open scenes that use the same materials (they change too).</summary>
-            public List<string> SharedWith;
         }
 
         /// <summary>Turns lilMCR PCSS on for the avatar.</summary>
@@ -212,7 +210,7 @@ namespace lilMCR.PCSS
         private static Result ApplyTargets(GameObject avatar, bool? selfOnly, List<Material> selected)
         {
             bool sharedSelfOnly = selfOnly ?? LilMCRPcssSharedShadow.Get(avatar);
-            Result res = new Result { Missing = new List<string>(), SharedWith = new List<string>() };
+            Result res = new Result { Missing = new List<string>() };
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR PCSS Apply");
             int group = Undo.GetCurrentGroup();

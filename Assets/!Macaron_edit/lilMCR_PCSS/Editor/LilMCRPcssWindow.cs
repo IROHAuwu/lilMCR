@@ -329,11 +329,6 @@ namespace lilMCR.PCSS
                 message += "\n" + PcssText.F("找不到 PCSS 版本的著色器：{0}。請按「重新產生著色器」。", string.Join(", ", r.Missing.ToArray()));
                 messageType = MessageType.Warning;
             }
-            if(r.SharedWith.Count > 0)
-            {
-                message += "\n" + PcssText.F("這些材質也被其他物件使用，它們會一起變成 PCSS 版本：{0}。若只想改這個角色，請先讓它使用自己的材質副本。", string.Join(", ", r.SharedWith.ToArray()));
-                messageType = MessageType.Warning;
-            }
         }
 
         private void RunRemove()
