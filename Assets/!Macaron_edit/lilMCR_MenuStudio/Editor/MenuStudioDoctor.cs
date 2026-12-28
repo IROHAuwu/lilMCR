@@ -29,8 +29,6 @@ namespace lilMCR.MenuStudio
         private static System.Reflection.PropertyInfo s_vrcParamBwProp;
         public int bitsUsed;
         public readonly List<MSIssue> issues = new List<MSIssue>();
-        /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
-        public readonly List<KeyValuePair<string, int>> parameters = new List<KeyValuePair<string, int>>();
 
         /// <summary>The avatar's components without those below an EditorOnly object, which the build deletes.</summary>
         static IEnumerable<T> Uploaded<T>(VRCAvatarDescriptor avatar) where T : Component
@@ -160,8 +158,7 @@ namespace lilMCR.MenuStudio
                     seen[p.name] = GetVrcParamBitWidth(p);
                 }
             }
-            foreach (var kv in seen) { bitsUsed += kv.Value; parameters.Add(kv); }
-            parameters.Sort((a, b) => b.Value != a.Value ? b.Value.CompareTo(a.Value) : string.CompareOrdinal(a.Key, b.Key));
+            foreach (var kv in seen) bitsUsed += kv.Value;
         }
 
         private static int GetVrcParamBitWidth(VRCExpressionParameters.Parameter p)

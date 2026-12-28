@@ -180,12 +180,6 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        public static bool IsVrcFuryComponent(Component c)
-        {
-            EnsureInit();
-            return c != null && s_vrcFuryType != null && s_vrcFuryType.IsInstanceOfType(c);
-        }
-
         public static bool IsEditorOnly(Transform t, Transform stop)
         {
             for (var c = t; c != null; c = c.parent)

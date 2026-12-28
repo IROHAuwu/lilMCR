@@ -1040,19 +1040,6 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        public static void MakeExclusive(IList<ModularAvatarMenuItem> items, string parameter)
-        {
-            if (items == null || items.Count < 2 || string.IsNullOrEmpty(parameter)) return;
-            foreach (var it in items)
-            {
-                if (it == null || it.Control == null) continue;
-                Undo.RecordObject(it, UndoName);
-                it.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = parameter };
-                it.automaticValue = true;
-                EditorUtility.SetDirty(it);
-            }
-        }
-
         /// <summary>
         /// Makes these objects movable by unpacking the prefab instances they sit in, after asking. Only the prefabs that
         /// contain them are unpacked, one level at a time (never "completely"), and the unpack is Undo-able. Unpacking the

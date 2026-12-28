@@ -44,11 +44,6 @@ namespace lilMCR.MenuStudio
         static FieldInfo s_costumeParentOverrideMAField;
         static FieldInfo s_costumeAutoDresserField;
 
-        public static bool Available
-        {
-            get { EnsureInit(); return s_menuBaseType != null; }
-        }
-
         static void EnsureInit()
         {
             if (s_initialized) return;
@@ -105,12 +100,6 @@ namespace lilMCR.MenuStudio
         {
             EnsureInit();
             return c != null && s_menuFolderType != null && s_menuFolderType.IsInstanceOfType(c);
-        }
-
-        public static bool IsMenuBaseComponent(Component c)
-        {
-            EnsureInit();
-            return c != null && s_menuBaseType != null && s_menuBaseType.IsInstanceOfType(c);
         }
 
         /// <summary>
@@ -197,16 +186,6 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        static bool IsEditorOnly(Transform t, Transform stop)
-        {
-            for (var c = t; c != null; c = c.parent)
-            {
-                if (c.CompareTag("EditorOnly")) return true;
-                if (c == stop) break;
-            }
-            return false;
-        }
-
         static bool IsBehaviourEnabled(Component c)
         {
             var b = c as Behaviour;
@@ -261,7 +240,7 @@ namespace lilMCR.MenuStudio
             if (avatar == null || targetSet == null || s_menuBaseType == null) return;
             foreach (var c in avatar.GetComponentsInChildren(s_menuBaseType, true))
             {
-                if (c == null || IsEditorOnly(c.transform, avatar.transform)) continue;
+                if (c == null || MSVrcFury.IsEditorOnly(c.transform, avatar.transform)) continue;
                 var ma = GetParentOverrideMA(c);
                 if (ma != null) targetSet.Add(ma);
                 if (s_costumeChangerType != null && s_costumeChangerType.IsInstanceOfType(c) && s_costumesField != null)
@@ -299,7 +278,7 @@ namespace lilMCR.MenuStudio
 
             foreach (var c in raw)
             {
-                if (c == null || IsEditorOnly(c.transform, root) || !IsBehaviourEnabled(c)) continue;
+                if (c == null || MSVrcFury.IsEditorOnly(c.transform, root) || !IsBehaviourEnabled(c)) continue;
                 if (HasDisabledFolderAncestor(c)) continue;
                 activeList.Add(c);
 
