@@ -2195,6 +2195,10 @@ namespace liltoon_MCR
                 blendParameterY = src.blendParameterY,
                 useAutomaticThresholds = false
             };
+            // The range has to be set before the children: a changed range makes Unity spread the thresholds of the children
+            // it finds evenly over it. That broke uneven trees, and collapsed trees that store no range (VRCFury) to 0.
+            dst.minThreshold = src.minThreshold;
+            dst.maxThreshold = src.maxThreshold;
             ChildMotion[] srcChildren = src.children;
             if(srcChildren != null && srcChildren.Length > 0)
             {
@@ -2214,8 +2218,6 @@ namespace liltoon_MCR
                 }
                 dst.children = dstChildren;
             }
-            dst.minThreshold = src.minThreshold;
-            dst.maxThreshold = src.maxThreshold;
             dst.useAutomaticThresholds = src.useAutomaticThresholds;
             if(src.blendType == BlendTreeType.Direct)
             {

@@ -740,12 +740,92 @@ public static class CoreChecks
         }
     });
 
+    // The build copies the FX controller to add its layers. Every threshold has to survive, also in trees whose stored range
+    // does not fit their children (VRCFury makes such trees): Unity respaces the children when the range changes after them.
+    static void CheckCopiedBlendTrees() => InOpenScene("BlendTreeCopyCheck", avatar =>
+    {
+        var made = new List<Object>();
+        T Keep<T>(T o) where T : Object { made.Add(o); return o; }
+        string Values(BlendTree tree)
+        {
+            using (var so = new SerializedObject(tree))
+            {
+                var text = new StringBuilder();
+                foreach (string field in new[] { "m_MinThreshold", "m_MaxThreshold" }) text.Append(field + " " + so.FindProperty(field).floatValue.ToString("R") + "; ");
+                foreach (string field in new[] { "m_UseAutomaticThresholds", "m_NormalizedBlendValues" }) text.Append(field + " " + so.FindProperty(field).boolValue + "; ");
+                return text + tree.blendType.ToString() + " " + tree.blendParameter + " " + tree.blendParameterY + "; "
+                    + string.Join(" | ", tree.children.Select(c => c.threshold.ToString("R") + " " + c.position.ToString("R") + " " + c.timeScale + " " + c.cycleOffset + " " + c.mirror + " " + c.directBlendParameter));
+            }
+        }
+        BlendTree Tree(string name, BlendTreeType type, bool automatic, float min, float max, Motion motion, params float[] at)
+        {
+            var tree = Keep(new BlendTree { name = name, blendType = type, blendParameter = "X", blendParameterY = "Y", useAutomaticThresholds = false });
+            tree.children = at.Select((x, i) => new ChildMotion { motion = i == 0 || motion == null ? Keep(new AnimationClip { name = name + i }) : motion, position = new Vector2(x, i), timeScale = 1f + i, cycleOffset = .1f * i, directBlendParameter = "X" }).ToArray();
+            using (var so = new SerializedObject(tree))
+            {
+                SerializedProperty children = so.FindProperty("m_Childs");
+                for (int i = 0; i < at.Length; i++) children.GetArrayElementAtIndex(i).FindPropertyRelative("m_Threshold").floatValue = at[i];
+                so.FindProperty("m_MinThreshold").floatValue = min;
+                so.FindProperty("m_MaxThreshold").floatValue = max;
+                so.FindProperty("m_UseAutomaticThresholds").boolValue = automatic;
+                so.FindProperty("m_NormalizedBlendValues").boolValue = type == BlendTreeType.Direct;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            Require(tree.children.Select(c => c.threshold).SequenceEqual(at), "fixture " + name + ": " + Values(tree));
+            return tree;
+        }
+
+        BlendTree inner = Tree("Inner", BlendTreeType.Simple1D, false, 0f, 0f, null, 0f, 1f);
+        var trees = new[]
+        {
+            Tree("NoRange", BlendTreeType.Simple1D, false, 0f, 0f, null, 0f, 1f),
+            Tree("WrongRange", BlendTreeType.Simple1D, false, 0f, 1f, null, -1f, .3f, 5f),
+            Tree("RightRange", BlendTreeType.Simple1D, false, -1f, 5f, null, -1f, .3f, 5f),
+            Tree("Automatic", BlendTreeType.Simple1D, true, 0f, 1f, null, 0f, .5f, 1f),
+            Tree("Outer", BlendTreeType.Simple1D, false, 0f, 0f, inner, 0f, .01f),
+            Tree("Plane", BlendTreeType.FreeformCartesian2D, false, 0f, 0f, null, 0f, .4f, 3f),
+            Tree("Direct", BlendTreeType.Direct, false, 0f, 0f, inner, 0f, .4f, 3f),
+        };
+        var source = Keep(new AnimatorController { name = "Source" });
+        source.AddParameter("X", AnimatorControllerParameterType.Float);
+        source.AddParameter("Y", AnimatorControllerParameterType.Float);
+        var machine = Keep(new AnimatorStateMachine { name = "Layer" });
+        source.AddLayer(new AnimatorControllerLayer { name = "Layer", stateMachine = machine, defaultWeight = 1f });
+        foreach (BlendTree tree in trees) Keep(machine.AddState(tree.name)).motion = tree;
+        string[] before = trees.Concat(new[] { inner }).Select(Values).ToArray();
+
+        void Same(AnimatorController copy, string how)
+        {
+            Require(copy != null && copy != source, how + ": no copy");
+            ChildAnimatorState[] states = copy.layers[0].stateMachine.states;
+            for (int i = 0; i < trees.Length; i++)
+            {
+                var tree = (BlendTree)states.Single(s => s.state.name == trees[i].name).state.motion;
+                Require(tree != trees[i] && Values(tree) == before[i], how + ", " + trees[i].name + ": " + before[i] + " became " + Values(tree));
+                foreach (BlendTree nested in tree.children.Select(c => c.motion).OfType<BlendTree>())
+                    Require(nested != inner && Values(nested) == before[trees.Length], how + ", tree inside " + trees[i].name + ": " + Values(nested));
+            }
+            Require(trees.Concat(new[] { inner }).Select(Values).SequenceEqual(before), how + ": the source changed");
+        }
+        Same(MacaronBuildClipUtility.CloneControllerStandalone(source, avatar, o => made.Add(o)), "copy");
+
+        // The same with a clip swapped in, as Face Fix and the clip rebind do it.
+        var clip = (AnimationClip)inner.children[1].motion;
+        var swapped = Keep(new AnimationClip { name = "Swapped" });
+        var rebound = (AnimatorController)MacaronBuildClipUtility.RebindOneController(source, new Dictionary<AnimationClip, AnimationClip> { { clip, swapped } }, null, o => made.Add(o), avatar);
+        Same(rebound, "clip swap");
+        var outer = (BlendTree)rebound.layers[0].stateMachine.states.Single(s => s.state.name == "Outer").state.motion;
+        Require(((BlendTree)outer.children[1].motion).children[1].motion == swapped, "the clip was not swapped");
+
+        foreach (Object o in made.Where(o => o != null && !EditorUtility.IsPersistent(o)).ToArray()) Object.DestroyImmediate(o);
+    });
+
     static readonly Action[] OpenSceneChecks =
     {
         CheckMergeMotion, CheckConverterOutfitSwaps, CheckIndirectOwners, CheckVrcFurySwitches, CheckDepthStatusInactiveAvatar, CheckUntouchedInstaller,
         CheckNoUnusedCopies, CheckRestoreRemovesMasterSwitch, CheckMenuStudioDepthSwitch,
         CheckWorldShadowLeavesToolFolders, CheckWorldShadowClips, CheckSkinPressFollowsMaterials,
-        CheckBatchReachesSwitchedMaterials,
+        CheckBatchReachesSwitchedMaterials, CheckCopiedBlendTrees,
     };
 
     static string RunChecks(IEnumerable<Action> checks, out int failed)
