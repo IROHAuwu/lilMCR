@@ -50,7 +50,6 @@ namespace lilMCR.BodyStudio
 
         private BodyStudioSilhouetteView previewView;
         private readonly BodyStudioPresetView presetView = new BodyStudioPresetView();
-        private readonly Dictionary<BodyStudioRegionId, bool> regionExpanded = new Dictionary<BodyStudioRegionId, bool>();
         private readonly Dictionary<BodyStudioRegionId, Rect> regionHeaderRects = new Dictionary<BodyStudioRegionId, Rect>();
 
         private Vector2 rightScroll;
@@ -360,7 +359,6 @@ namespace lilMCR.BodyStudio
             BodyStudioPosePreview.Stop();   // measures again below
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
-            regionExpanded.Clear();
             if (draftStamp < avatarStamp)
             {
                 draftStamp = avatarStamp;
@@ -1493,14 +1491,6 @@ namespace lilMCR.BodyStudio
             if ((expandedRegionsInitMask & bit) != 0)
             {
                 open = (expandedRegionsOpenMask & bit) != 0;
-                regionExpanded[region] = open;
-                return true;
-            }
-            if (regionExpanded.TryGetValue(region, out open))
-            {
-                expandedRegionsInitMask |= bit;
-                if (open) expandedRegionsOpenMask |= bit;
-                else expandedRegionsOpenMask &= ~bit;
                 return true;
             }
             open = false;
@@ -1509,7 +1499,6 @@ namespace lilMCR.BodyStudio
 
         private void SetRegionExpanded(BodyStudioRegionId region, bool open)
         {
-            regionExpanded[region] = open;
             int idx = (int)region;
             if (idx >= 0 && idx < 31)
             {
@@ -1522,7 +1511,6 @@ namespace lilMCR.BodyStudio
 
         private void ClearRegionExpandedState()
         {
-            regionExpanded.Clear();
             expandedRegionsInitMask = 0;
             expandedRegionsOpenMask = 0;
         }
