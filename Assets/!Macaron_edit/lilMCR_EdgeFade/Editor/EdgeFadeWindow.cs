@@ -47,6 +47,14 @@ namespace lilMCR.EdgeFade
         int view;                   // 0 texture, 1 result mask
         bool showWire = true;
         readonly Vector2[] clipA = new Vector2[12], clipB = new Vector2[12];
+        // The UV view tests every triangle per mouse move and draws all lines per repaint: both keep what only a new mesh or view changes.
+        Vector2[] corners, cornersUv;
+        int[] cornersTris;
+        Vector4 cornersSt;
+        readonly List<Vector2> wire = new List<Vector2>();
+        Vector2[] wireCorners;
+        Rect wireCanvas;
+        float wireWidth, wireHeight;
         Vector2 scroll;
 
         EdgeFadeResult preview;
@@ -982,17 +990,37 @@ namespace lilMCR.EdgeFade
 
         static Vector2 ToCanvas(Rect canvas, Vector2 p) { return new Vector2(canvas.x + p.x * canvas.width, canvas.y + (1f - p.y) * canvas.height); }
 
+        void ReadCorners()
+        {
+            if (cornersUv == uv && cornersTris == tris && cornersSt.Equals(st)) return;
+            cornersUv = uv; cornersTris = tris; cornersSt = st;
+            corners = new Vector2[tris.Length / 3 * 3];
+            for (int i = 0; i < corners.Length; i += 3)
+                EdgeFadeBaker.TriangleUv(uv, tris, i / 3, st, out corners[i], out corners[i + 1], out corners[i + 2]);
+        }
+
         void TriangleOnCanvas(Rect canvas, int i, out Vector2 a, out Vector2 b, out Vector2 c)
         {
-            EdgeFadeBaker.TriangleUv(uv, tris, i, st, out a, out b, out c);
-            a = ToCanvas(canvas, a); b = ToCanvas(canvas, b); c = ToCanvas(canvas, c);
+            a = ToCanvas(canvas, corners[i * 3]); b = ToCanvas(canvas, corners[i * 3 + 1]); c = ToCanvas(canvas, corners[i * 3 + 2]);
+        }
+
+        // False: p is so far beside the triangle's range on this axis that no tile of it can be hit.
+        static bool Near(float p, float a, float b, float c, float margin, bool inTexture)
+        {
+            float lo = (a < b ? a < c ? a : c : b < c ? b : c) - margin, hi = (a > b ? a > c ? a : c : b > c ? b : c) + margin;
+            return !(p < lo || p > hi) || inTexture && (lo <= 0f || hi >= 1f);
         }
 
         int IslandAt(Rect canvas, Vector2 mouse)
         {
             bool inTexture = canvas.Contains(mouse);
+            ReadCorners();
+            float u = (mouse.x - canvas.x) / canvas.width, v = 1f - (mouse.y - canvas.y) / canvas.height, margin = 2f / canvas.width;
             for (int i = 0; i < tris.Length / 3; i++)
             {
+                int k = i * 3;
+                if (!Near(u, corners[k].x, corners[k + 1].x, corners[k + 2].x, margin, inTexture)
+                    || !Near(v, corners[k].y, corners[k + 1].y, corners[k + 2].y, margin, inTexture)) continue;
                 TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
                 if (InTri(mouse, a, b, c)) return island[i];
                 if (!inTexture) continue;
@@ -1035,6 +1063,7 @@ namespace lilMCR.EdgeFade
                 lineMat.SetInt("_ZWrite", 0);
                 lineMat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
             }
+            ReadCorners();
             lineMat.SetPass(0);
             GL.PushMatrix();
             GL.Begin(GL.TRIANGLES);
@@ -1061,13 +1090,10 @@ namespace lilMCR.EdgeFade
             GL.End();
             if (showWire)
             {
+                ClipWire(canvas, w, h);
                 GL.Begin(GL.LINES);
                 GL.Color(new Color(1f, 0.15f, 0.15f, 0.85f));
-                for (int i = 0; i < tris.Length / 3; i++)
-                {
-                    TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
-                    EmitLine(a, b, w, h); EmitLine(b, c, w, h); EmitLine(c, a, w, h);
-                }
+                foreach (Vector2 p in wire) GL.Vertex3(p.x, p.y, 0);
                 GL.End();
             }
             GL.PopMatrix();
@@ -1076,10 +1102,22 @@ namespace lilMCR.EdgeFade
         void EmitTriangle(Vector2 a, Vector2 b, Vector2 c, float w, float h)
             => MacaronUv.EmitClippedTriangle(a, b, c, w, h, clipA, clipB);
 
-        static void EmitLine(Vector2 a, Vector2 b, float w, float h)
+        void ClipWire(Rect canvas, float w, float h)
+        {
+            if (wireCorners == corners && wireCanvas.Equals(canvas) && wireWidth == w && wireHeight == h) return;
+            wireCorners = corners; wireCanvas = canvas; wireWidth = w; wireHeight = h;
+            wire.Clear();
+            for (int i = 0; i < tris.Length / 3; i++)
+            {
+                TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
+                AddLine(a, b, w, h); AddLine(b, c, w, h); AddLine(c, a, w, h);
+            }
+        }
+
+        void AddLine(Vector2 a, Vector2 b, float w, float h)
         {
             if (!MacaronUv.ClipLineRect(ref a, ref b, w, h, reconstructEndpoints: true)) return;
-            GL.Vertex3(a.x, a.y, 0); GL.Vertex3(b.x, b.y, 0);
+            wire.Add(a); wire.Add(b);
         }
     }
 }
