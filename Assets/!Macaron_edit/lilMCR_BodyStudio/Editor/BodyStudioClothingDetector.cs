@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
 using liltoon_MCR;
 using Unity.Collections;
 using UnityEngine;
@@ -1328,19 +1327,17 @@ namespace lilMCR.BodyStudio
         private Vector3[] _restTriMax;
 
         public int TriangleCount => _triCount;
-        public Vector3[] Vertices => _verts;
         public int[] Triangles => _tris;
         public Vector3 RootMin => _triCount > 0 ? _nodes[0].Min : Vector3.zero;
         public Vector3 RootMax => _triCount > 0 ? _nodes[0].Max : Vector3.zero;
 
         private const float WorldDegenerateCrossSqThreshold = 1e-16f;
 
-        private BodySurfaceBvh(Vector3[] verts, int[] tris, bool alreadyFiltered = false)
+        // The triangles are already free of degenerate ones.
+        private BodySurfaceBvh(Vector3[] verts, int[] tris)
         {
-            _verts = verts ?? Array.Empty<Vector3>();
-            _tris = alreadyFiltered
-                ? (tris ?? Array.Empty<int>())
-                : FilterDegenerateTriangles(_verts, tris, WorldDegenerateCrossSqThreshold);
+            _verts = verts;
+            _tris = tris;
             _triCount = _tris.Length / 3;
             _faceNormals = new Vector3[_triCount];
             _vertPseudoNormals = new Vector3[_verts.Length];
@@ -1740,20 +1737,20 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray(), alreadyFiltered: true);
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
         }
 
         public static BodySurfaceBvh BuildFromWorldSurface(Vector3[] verts, int[] tris)
         {
             if (verts == null || tris == null || verts.Length == 0 || tris.Length < 3)
-                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>(), alreadyFiltered: true);
-            return new BodySurfaceBvh(verts, FilterDegenerateTriangles(verts, tris), alreadyFiltered: true);
+                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>());
+            return new BodySurfaceBvh(verts, FilterDegenerateTriangles(verts, tris));
         }
 
         public static BodySurfaceBvh BuildFromWorldSurfaces(IReadOnlyList<(Vector3[] verts, int[] tris)> surfaces)
         {
             if (surfaces == null || surfaces.Count == 0)
-                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>(), alreadyFiltered: true);
+                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>());
 
             var vertList = new List<Vector3>(16384);
             var triList = new List<int>(49152);
@@ -1778,7 +1775,7 @@ namespace lilMCR.BodyStudio
                     triList.Add(baseV + c);
                 }
             }
-            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray(), alreadyFiltered: true);
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
         }
 
         private void BuildGeometryData()
@@ -2132,7 +2129,6 @@ namespace lilMCR.BodyStudio
             Vector3 rest = restPos.GetValueOrDefault();
             float bestDistSq = maxDistSq;
             int bestTri = -1;
-            int bestRegionKind = 2;
             Vector3 bestQ = p;
             Vector3 bestPseudo = Vector3.up;
 
@@ -2192,7 +2188,6 @@ namespace lilMCR.BodyStudio
                             }
                             bestDistSq = dSq;
                             bestTri = t;
-                            bestRegionKind = regionKind;
                             bestQ = q;
                             bestPseudo = SelectPseudonormal(t, ia, ib, ic, regionKind, regionLocalIdx);
                         }
