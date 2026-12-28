@@ -142,7 +142,17 @@ namespace lilMCR.BodyStudio
 
                     string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
                     if (rest == null)
+                    {
                         rest = BuildRestPose(classification.BodyRenderers, activeTargets, links, presetPre, settings, respectShapes);
+                        bool manyPoses = false;
+                        for (int later = p + 1; later < presetCount && !manyPoses; later++)
+                        {
+                            BodyTogglePresetEntry other = studio.toggle.presets[later];
+                            manyPoses = other != null && !(other.main.IsDefault() && other.fine.IsDefault());
+                        }
+                        foreach (RestTarget t in rest.Targets)
+                            t.ManyPoses = manyPoses;
+                    }
                     SolvePoseAndApply(
                         ctx,
                         rest,
@@ -165,12 +175,24 @@ namespace lilMCR.BodyStudio
             public readonly BodySurfaceBvh RestBvh;
             public readonly BodySurfaceBvh PostBvh;
             public readonly bool[] IgnoredVerts;    // parts that lie on top of the garment being solved, or null
-            public StackedLayerBvh(BodySurfaceBvh restBvh, BodySurfaceBvh postBvh, bool[] ignoredVerts)
+            public readonly LayerRestHit[] RestHits;    // per weld of the garment on top, kept for the next pose, or null
+            public StackedLayerBvh(BodySurfaceBvh restBvh, BodySurfaceBvh postBvh, bool[] ignoredVerts, LayerRestHit[] restHits)
             {
                 RestBvh = restBvh;
                 PostBvh = postBvh;
                 IgnoredVerts = ignoredVerts;
+                RestHits = restHits;
             }
+        }
+
+        // The surface of a layer below a weld before the change.
+        private struct LayerRestHit
+        {
+            public bool Known;
+            public bool Hit;
+            public float Dist;
+            public Vector3 Normal;
+            public Vector3 Point;
         }
 
         // The avatar before Body Studio changes it. The pre matrices are the live bone transforms, so this is the same for
@@ -210,6 +232,8 @@ namespace lilMCR.BodyStudio
             public BodySurfaceBvh LayerBvh;
             public List<(Transform bone, Transform target)> LinkedBones;    // attached by VRCFury later, or null
             public readonly Dictionary<RestTarget, int[]> WeldsOver = new Dictionary<RestTarget, int[]>();
+            public bool ManyPoses;                        // worth keeping LayerHits
+            public readonly Dictionary<(RestTarget layer, bool all), LayerRestHit[]> LayerHits = new Dictionary<(RestTarget layer, bool all), LayerRestHit[]>();
         }
 
         private sealed class PreparedTarget
@@ -526,7 +550,8 @@ namespace lilMCR.BodyStudio
                         || !BodySurfaceBvh.AabbOverlaps(item.PostMin - padVec, item.PostMax + padVec, inner.SolvedBvh.RootMin, inner.SolvedBvh.RootMax))
                         continue;
                     int[] over = WeldsOver(inner.Rest, item.Rest, settings.dCap);
-                    innerLayers.Add(new StackedLayerBvh(inner.Rest.LayerBvh, inner.SolvedBvh, VertexMask(inner.Rest.Graph, over)));
+                    innerLayers.Add(new StackedLayerBvh(
+                        inner.Rest.LayerBvh, inner.SolvedBvh, VertexMask(inner.Rest.Graph, over), LayerHits(item.Rest, inner.Rest, over.Length == 0)));
                     if (over.Length > 0) interlocked.Add((inner, over));
                 }
 
@@ -541,10 +566,10 @@ namespace lilMCR.BodyStudio
                 if (solvedBvh.TriangleCount == 0 || item.Rest.LayerBvh.TriangleCount == 0) continue;
                 if (coversLater) item.SolvedBvh = solvedBvh;
 
-                var layer = new StackedLayerBvh(item.Rest.LayerBvh, solvedBvh, null);
                 for (int i = 0; i < interlocked.Count; i++)
                 {
                     (PreparedTarget inner, int[] over) = interlocked[i];
+                    var layer = new StackedLayerBvh(item.Rest.LayerBvh, solvedBvh, null, LayerHits(inner.Rest, item.Rest, true));
                     bool moved = false;
                     for (int round = 0; round < MaxLayerRounds && AddContactsOver(inner, over, in layer, settings); round++)
                     {
@@ -554,6 +579,15 @@ namespace lilMCR.BodyStudio
                     if (moved) inner.SolvedBvh = BuildSolvedBvh(inner);
                 }
             }
+        }
+
+        // all: no part of the layer is ignored.
+        private static LayerRestHit[] LayerHits(RestTarget upper, RestTarget layer, bool all)
+        {
+            if (!upper.ManyPoses) return null;
+            if (!upper.LayerHits.TryGetValue((layer, all), out LayerRestHit[] hits))
+                upper.LayerHits.Add((layer, all), hits = new LayerRestHit[upper.Graph.WeldCount]);
+            return hits;
         }
 
         private static bool[] VertexMask(BodyClothGraph graph, int[] welds)
@@ -636,7 +670,7 @@ namespace lilMCR.BodyStudio
                 Vector3 u = upper.Solved[v];
                 float missing = LayerContactTolerance;
                 if (!EvaluateLayerContact(
-                    in layer, rest.WeldOrigDist[w], in rest.OrigBodyAnchor[v], rest.WeldRestPos[w], upper.WeldPostPos[w] + u,
+                    w, in layer, rest.WeldOrigDist[w], in rest.OrigBodyAnchor[v], rest.WeldRestPos[w], upper.WeldPostPos[w] + u,
                     in rest.PreBlendedMats[v], in upper.PostBlendedMats[v], settings.epsilonMin, settings.dCap,
                     ContactQueryDistSq(settings.dCap), stack, ref missing, out Vector3 normal))
                     continue;
@@ -1035,7 +1069,7 @@ namespace lilMCR.BodyStudio
                 {
                     StackedLayerBvh layer = stackedLayers[i];
                     if (EvaluateLayerContact(
-                        in layer, dOrigBody, in origBodyAnchor[repVert], weldRestPos[w], weldPostPos[w], in preBlendedMats[repVert], in postBlendedMats[repVert],
+                        w, in layer, dOrigBody, in origBodyAnchor[repVert], weldRestPos[w], weldPostPos[w], in preBlendedMats[repVert], in postBlendedMats[repVert],
                         epsMin, dCap, queryMaxDistSq, stack, ref bestGap, out Vector3 normalL))
                         bestNormal = normalL;
                 }
@@ -1049,6 +1083,7 @@ namespace lilMCR.BodyStudio
 
         // Contact with the part of a layer that lay under this vertex. Returns whether it asks for more than bestGap.
         private static bool EvaluateLayerContact(
+            int w,
             in StackedLayerBvh layer,
             float dOrigBody,
             in BodySurfaceAnchor bodyAnchor,
@@ -1074,13 +1109,19 @@ namespace lilMCR.BodyStudio
             // The layer is not below this vertex when the skin is closer: the hit is on its hem, off to the side.
             float restReach = bodyAnchor.IsValid ? dOrigBody + 0.002f : float.PositiveInfinity;
             float restQueryMaxDistSq = Mathf.Min(Mathf.Max(queryMaxDistSq, 0.04f), restReach * restReach);
-            if (!layer.RestBvh.QueryBelow(
-                    pRest, bodyAnchor.Normal, restQueryMaxDistSq, layer.IgnoredVerts, out float dOrigL, out Vector3 nRestL, out Vector3 qRestL, stack)
-                || dOrigL <= MinLayerGap)
-                return false;
+            LayerRestHit rest = layer.RestHits != null ? layer.RestHits[w] : default;
+            if (!rest.Known)
+            {
+                rest.Known = true;
+                rest.Hit = layer.RestBvh.QueryBelow(
+                    pRest, bodyAnchor.Normal, restQueryMaxDistSq, layer.IgnoredVerts, out rest.Dist, out rest.Normal, out rest.Point, stack);
+                if (layer.RestHits != null) layer.RestHits[w] = rest;
+            }
+            float dOrigL = rest.Dist;
+            if (!rest.Hit || dOrigL <= MinLayerGap) return false;
 
             // Only the part of the layer this vertex lay over counts: no back faces, no jumps across folds.
-            var anchorL = new BodySurfaceAnchor(qRestL, nRestL, dOrigL);
+            var anchorL = new BodySurfaceAnchor(rest.Point, rest.Normal, dOrigL);
             if (!layer.PostBvh.QueryClosestUnder(
                 pPost, postQueryMaxDistSq, in anchorL, pRest, layer.IgnoredVerts, out float dNewL, out Vector3 nPostL, out Vector3 qPostL, stack))
                 return false;
