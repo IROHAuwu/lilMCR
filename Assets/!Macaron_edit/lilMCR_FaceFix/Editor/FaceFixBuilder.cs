@@ -14,7 +14,6 @@ namespace lilMCR.FaceFix
         public Mesh mesh;
         public readonly List<int> weightsToZero = new List<int>();
         public int appliedModifierCount;
-        public readonly List<string> warnings = new List<string>();
 
         public void Destroy()
         {
@@ -119,8 +118,8 @@ namespace lilMCR.FaceFix
                 }
                 if (!m.effectiveModifier) continue;
 
-                bool addEye = comp.fixEyes && (m.autoEyeModifier || m.modifierForced || (m.triturboNonFtOnly && m.autoEyeModifier));
-                bool addMouth = comp.fixMouth && (m.autoMouthModifier || m.modifierForced || (m.triturboNonFtOnly && m.autoMouthModifier));
+                bool addEye = comp.fixEyes && (m.autoEyeModifier || m.modifierForced);
+                bool addMouth = comp.fixMouth && (m.autoMouthModifier || m.modifierForced);
                 if (!addEye && !addMouth) continue;
 
                 SampleBlendShapeAtWeight(src, m.index, m.sceneWeight, tmpVA, tmpNA, tmpTA, tmpVB, tmpNB, tmpTB);
@@ -456,7 +455,7 @@ namespace lilMCR.FaceFix
 
                 bool isFtTarget = tInfo.isStandardFtShape || tInfo.isNativeFtShape;
                 bool applyTriturbo = hasTriturboMods && !isFtTarget;
-                if ((!applyTriturbo && !hasNormalMods) || fc == 0)
+                if (!applyTriturbo && !hasNormalMods)
                 {
                     for (int f = 0; f < fc; f++)
                     {
@@ -516,10 +515,6 @@ namespace lilMCR.FaceFix
                         activeOpenSkinClr = ftOpenSkinClr;
                     }
                     ftEyesComputed = true;
-                }
-                else if (hasOverlayCache && !applyTriturbo && triturboSceneDispV != null)
-                {
-                    activeOpenSkinClr = ftOpenSkinClr;
                 }
 
                 BuildPerVertexSoftMask(tmpVB, maxTargetMag, comp, analysis, useEye, useMouth, tInfo,

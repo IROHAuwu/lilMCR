@@ -147,7 +147,6 @@ namespace lilMCR.FaceFix
         public float eyeThreshold;
         public float mouthThreshold;
         public bool hasVrcNativeFt;
-        public bool smrInVrcNativeFt;
         public bool hasFermataFt;
         public bool hasFermataNdmfMeshPatch;
         public bool hasTriturboFt;
@@ -199,17 +198,12 @@ namespace lilMCR.FaceFix
         public float leftEyeRadius => cache.leftEyeRadius;
         public float rightEyeRadius => cache.rightEyeRadius;
 
-        public int blinkAnchorIndex => cache.blinkAnchorIndex;
         public string blinkAnchorName => cache.blinkAnchorName;
         public float blinkAnchorSceneWeight;
         public bool hasBlinkAnchorWarning;
 
         public float[] eyelidMask => cache.eyelidMask;
-        public float[] leftEyeMask => cache.leftEyeMask;
-        public float[] rightEyeMask => cache.rightEyeMask;
         public float[] mouthMask => cache.mouthMask;
-        public float maxBlinkMag => cache.maxBlinkMag;
-        public float maxVisemeMag => cache.maxVisemeMag;
 
         public readonly List<ShapeEntryInfo> shapes = new List<ShapeEntryInfo>();
         public readonly List<ShapeEntryInfo> modifiers = new List<ShapeEntryInfo>();
@@ -1908,19 +1902,6 @@ namespace lilMCR.FaceFix
                     // VRChat Official Native Face Tracking bindings (VRCSDK 3.9+)
                     var ftEnable = so.FindProperty("enableFaceTracking");
                     if (ftEnable != null && ftEnable.boolValue) cache.hasVrcNativeFt = true;
-
-                    var ftMeshes = so.FindProperty("faceTrackingMeshes");
-                    if (ftMeshes != null && ftMeshes.isArray)
-                    {
-                        for (int i = 0; i < ftMeshes.arraySize; i++)
-                        {
-                            if (ftMeshes.GetArrayElementAtIndex(i).objectReferenceValue == smr)
-                            {
-                                cache.smrInVrcNativeFt = true;
-                                break;
-                            }
-                        }
-                    }
 
                     var ftSets = so.FindProperty("faceTrackingBlendshapesSetList");
                     if (ftSets != null && ftSets.isArray)

@@ -23,7 +23,6 @@ namespace lilMCR.FaceFix
 
         public static bool PreviewEnabled => s_inspectedStack.Count > 0 && s_userWants;
         public static int PreviewComponentId => PreviewEnabled ? s_inspectedStack[s_inspectedStack.Count - 1] : 0;
-        public static bool IsPreviewing(MacaronFaceFix comp) => comp != null && PreviewComponentId == comp.GetInstanceID();
         public static bool UserWantsPreview => s_userWants;
         public static int TargetComponentId => s_targetCompId;
         public static string TestShapeName => s_testShapeName;
