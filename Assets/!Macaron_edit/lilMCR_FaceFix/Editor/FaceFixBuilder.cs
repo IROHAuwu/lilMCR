@@ -1116,6 +1116,8 @@ namespace lilMCR.FaceFix
                     int v = vList[j];
                     if (sceneFrozenVert[v] || (useEye && analysis.isEyeball[v])) continue;
                     float mag = targetDelta[v].magnitude;
+                    // Every lower limit is above zero, so an unmoved vertex always gets a zero mask.
+                    if (mag == 0f) continue;
                     float m;
                     float mw = -1f;
                     if (pureEye)
@@ -1172,12 +1174,22 @@ namespace lilMCR.FaceFix
             }
 
             int rings = Mathf.Clamp(comp.maskSmoothRings, 0, 4);
+            // A weld with a zero mask and only zero neighbours stays zero, so each pass only visits the moved welds and one more ring around them.
+            var active = new List<int>();
+            var isActive = new bool[analysis.weldedCount];
+            int lastRing = 0;
+            for (int u = 0; u < analysis.weldedCount; u++)
+            {
+                if (weldA[u] != 0f) { isActive[u] = true; active.Add(u); }
+            }
             if (useEye)
             {
                 for (int r = 0; r < rings; r++)
                 {
-                    for (int u = 0; u < analysis.weldedCount; u++)
+                    AddNextRing(analysis.weldNeighbors, active, isActive, ref lastRing);
+                    for (int i = 0; i < active.Count; i++)
                     {
+                        int u = active[i];
                         if (useMouth && mouthWeldFlags[u]) { weldB[u] = weldA[u]; continue; }
                         if (weldA[u] >= 0.99f) { weldB[u] = 1f; continue; }
                         if (!useMouth && analysis.hasEyeCenters && baseWeld[u] < 1e-4f)
@@ -1206,13 +1218,13 @@ namespace lilMCR.FaceFix
                         float avg = sum / (nbrs.Count + 1);
                         weldB[u] = Mathf.Max(weldA[u], avg * 0.85f);
                     }
-                    Array.Copy(weldB, weldA, weldA.Length);
+                    for (int i = 0; i < active.Count; i++) weldA[active[i]] = weldB[active[i]];
                 }
             }
 
             if (useMouth && rings > 0)
             {
-                SmoothMouthSoftMask(analysis, baseWeld, weldA, weldB, Mathf.Max(4, rings * 2 + 2), useEye, mouthWeldFlags);
+                SmoothMouthSoftMask(analysis, baseWeld, weldA, weldB, Mathf.Max(4, rings * 2 + 2), useEye, mouthWeldFlags, active, isActive, lastRing);
             }
 
             if (useEye && analysis.hasEyeCenters && hasActiveEyeMod
@@ -1236,18 +1248,34 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static void SmoothMouthSoftMask(FaceFixAnalysis analysis, float[] baseWeld, float[] weldA, float[] weldB,
-            int iterations, bool comboMode, bool[] isMouthWeld)
+        static void AddNextRing(List<int>[] neighbors, List<int> active, bool[] isActive, ref int lastRing)
         {
-            int wn = analysis.weldedCount;
-            if (wn == 0 || iterations <= 0) return;
+            int end = active.Count;
+            for (int i = lastRing; i < end; i++)
+            {
+                var nbrs = neighbors[active[i]];
+                for (int k = 0; k < nbrs.Count; k++)
+                {
+                    int n = nbrs[k];
+                    if (!isActive[n]) { isActive[n] = true; active.Add(n); }
+                }
+            }
+            lastRing = end;
+        }
+
+        static void SmoothMouthSoftMask(FaceFixAnalysis analysis, float[] baseWeld, float[] weldA, float[] weldB,
+            int iterations, bool comboMode, bool[] isMouthWeld, List<int> active, bool[] isActive, int lastRing)
+        {
+            if (active.Count == 0 || iterations <= 0) return;
             bool[] isEyeball = analysis.isEyeball;
             float[] eyelidMask = analysis.eyelidMask;
 
             for (int it = 0; it < iterations; it++)
             {
-                for (int u = 0; u < wn; u++)
+                AddNextRing(analysis.weldNeighbors, active, isActive, ref lastRing);
+                for (int i = 0; i < active.Count; i++)
                 {
+                    int u = active[i];
                     if (comboMode && !isMouthWeld[u])
                     {
                         weldB[u] = weldA[u];
@@ -1286,7 +1314,7 @@ namespace lilMCR.FaceFix
                     for (int k = 0; k < nbrs.Count; k++) sum += weldA[nbrs[k]];
                     weldB[u] = 0.5f * weldA[u] + 0.5f * (sum / nbrs.Count);
                 }
-                Array.Copy(weldB, weldA, wn);
+                for (int i = 0; i < active.Count; i++) weldA[active[i]] = weldB[active[i]];
             }
         }
 
