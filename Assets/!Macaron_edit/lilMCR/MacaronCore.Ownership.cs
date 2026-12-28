@@ -8,11 +8,8 @@ using System.Text;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.Animations;
-using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 #if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
