@@ -36,29 +36,19 @@ namespace lilMCR.FaceFix
         public bool effectiveModifier;
         public bool modifierForced;
         public bool modifierExcluded;
-        public bool hasAnimZeroConflict;
         public bool hasAnimActive;
         public bool isOverdriven;
 
         public TargetConfidence eyeConfidence;
         public TargetConfidence mouthConfidence;
         public TargetSide side;
-        public float cosL, rhoL, apertureRedL;
-        public float cosR, rhoR, apertureRedR;
-        public float mouthEnergyRatio;
-        public float retractRatio;
+        public float cosL, cosR;
         public bool isNativeFtShape;
-        public FtStandardRole ftRole;
         public bool isStandardFtShape;
-        public bool isFtProtectedFromAutoTarget;
-        public VrcMmdRole vrcMmdRole;
         public bool isVrcStandardShape;
         public bool isMmdStandardShape;
         public bool isMmdWorldConflict;
         public bool isHideOrRetract;
-        public bool isRigidWholeEye;
-        public bool isRigidWholeMouth;
-        public bool managedByTriturbo;
         public bool triturboNonFtOnly;
         public bool autoTarget;
         public bool effectiveTarget;
@@ -72,10 +62,8 @@ namespace lilMCR.FaceFix
         public string name;
         public bool isAnchorOrViseme;
         public bool isNativeFtShape;
-        public FtStandardRole ftRole;
         public bool isStandardFtShape;
         public bool isFtProtectedFromAutoTarget;
-        public VrcMmdRole vrcMmdRole;
         public bool isVrcStandardShape;
         public bool isMmdStandardShape;
         public bool isMmdWorldConflict;
@@ -83,14 +71,12 @@ namespace lilMCR.FaceFix
         public bool isRigidWholeEye;
         public bool isRigidWholeMouth;
         public bool managedByTriturbo;
-        public bool hasAnimZeroConflict;
         public bool hasAnimActive;
         public float animHeldWeight = float.NaN;   // the one value every clip that uses the key holds it at; NaN: they differ or move it
         public float eyeUnitPeak;
         public float coreEyeUnitPeak;
         public float eyeSocketEnergyRatio;
         public float mouthUnitPeak;
-        public float skinMouthUnitPeak;
         public float coreSkinMouthUnitPeak;
         public float mouthMaskEnergyRatio;
         public float lastFrameWeight = 100f;
@@ -99,8 +85,6 @@ namespace lilMCR.FaceFix
         public TargetSide side;
         public float cosL, rhoL, apertureRedL;
         public float cosR, rhoR, apertureRedR;
-        public float mouthEnergyRatio;
-        public float retractRatio;
     }
 
     internal sealed class FaceFixMeshCache
@@ -477,10 +461,9 @@ namespace lilMCR.FaceFix
                 }
             }
 
-            var animZero = new HashSet<string>(StringComparer.Ordinal);
             var animActive = new HashSet<string>(StringComparer.Ordinal);
             var animHeld = new Dictionary<string, float>(StringComparer.Ordinal);
-            ScanAvatarAnimations(avatarRoot, smr, animZero, animActive, animHeld);
+            ScanAvatarAnimations(avatarRoot, smr, animActive, animHeld);
 
             float blinkE2L = DotMasked(blinkDelta, blinkDelta, c.leftEyeMask);
             float blinkE2R = DotMasked(blinkDelta, blinkDelta, c.rightEyeMask);
@@ -520,7 +503,7 @@ namespace lilMCR.FaceFix
                     || isEyeLookNonClosure || isMmdNonClosureEffect;
 
                 ComputeEyeSocketStats(deltaV, c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio);
-                ComputeMouthRegionStats(deltaV, c, out float skinMouthUnitPeak, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth);
+                ComputeMouthRegionStats(deltaV, c, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth);
 
                 var st = new ShapeStaticInfo
                 {
@@ -528,10 +511,8 @@ namespace lilMCR.FaceFix
                     name = name,
                     isAnchorOrViseme = isAnchorOrViseme,
                     isNativeFtShape = isNativeFt,
-                    ftRole = role,
                     isStandardFtShape = isStandardFt,
                     isFtProtectedFromAutoTarget = isFtProtectedTarget,
-                    vrcMmdRole = vmRole,
                     isVrcStandardShape = isVrcCore || isEyeLookNonClosure,
                     isMmdStandardShape = c.hasMmdStandardShapes && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
                     isMmdWorldConflict = c.hasMmdStandardShapes
@@ -540,17 +521,14 @@ namespace lilMCR.FaceFix
                     isRigidWholeEye = !isAnchorOrViseme && ClassifyRigidWholeEye(c.restVerts, deltaV, c),
                     isRigidWholeMouth = !isAnchorOrViseme && isRigidWholeMouth,
                     managedByTriturbo = c.triturboManagedModifiers.Contains(name),
-                    hasAnimZeroConflict = animZero.Contains(name),
                     hasAnimActive = animActive.Contains(name),
                     animHeldWeight = animHeld.TryGetValue(name, out float held) ? held : float.NaN,
                     eyeUnitPeak = MaxMaskedMag(deltaV, c.eyelidMask),
                     coreEyeUnitPeak = coreEyeUnitPeak,
                     eyeSocketEnergyRatio = eyeSocketEnergyRatio,
                     mouthUnitPeak = MaxMaskedMag(deltaV, c.mouthMask),
-                    skinMouthUnitPeak = skinMouthUnitPeak,
                     coreSkinMouthUnitPeak = coreSkinMouthUnitPeak,
                     mouthMaskEnergyRatio = mouthMaskEnergyRatio,
-                    mouthEnergyRatio = mouthMaskEnergyRatio,
                     lastFrameWeight = lastFrameW,
                 };
 
@@ -631,18 +609,11 @@ namespace lilMCR.FaceFix
                     sceneWeight = w,
                     isModifierCandidate = hasWeight && !st.isAnchorOrViseme,
                     isNativeFtShape = st.isNativeFtShape,
-                    ftRole = st.ftRole,
                     isStandardFtShape = st.isStandardFtShape,
-                    isFtProtectedFromAutoTarget = st.isFtProtectedFromAutoTarget,
-                    vrcMmdRole = st.vrcMmdRole,
                     isVrcStandardShape = st.isVrcStandardShape,
                     isMmdStandardShape = st.isMmdStandardShape,
                     isMmdWorldConflict = st.isMmdWorldConflict,
                     isHideOrRetract = st.isHideOrRetract,
-                    isRigidWholeEye = st.isRigidWholeEye,
-                    isRigidWholeMouth = st.isRigidWholeMouth,
-                    managedByTriturbo = st.managedByTriturbo,
-                    hasAnimZeroConflict = st.hasAnimZeroConflict,
                     // Clips that hold the key at the edit's own weight show the very face the repair is made for.
                     hasAnimActive = st.hasAnimActive && !(Mathf.Abs(st.animHeldWeight - w) <= 0.01f),
                     isOverdriven = w < -0.01f || w > 100.01f,
@@ -654,13 +625,7 @@ namespace lilMCR.FaceFix
                     mouthConfidence = st.mouthConfidence,
                     side = st.side,
                     cosL = st.cosL,
-                    rhoL = st.rhoL,
-                    apertureRedL = st.apertureRedL,
                     cosR = st.cosR,
-                    rhoR = st.rhoR,
-                    apertureRedR = st.apertureRedR,
-                    mouthEnergyRatio = st.mouthEnergyRatio,
-                    retractRatio = st.retractRatio,
                 };
 
                 if (hasWeight)
@@ -2325,16 +2290,6 @@ namespace lilMCR.FaceFix
             info.apertureRedL = ComputeApertureReduction(verts, targetDelta, c.leftEyeMask, c.headUp, isUpperL, isLowerL, restGapL);
             info.apertureRedR = ComputeApertureReduction(verts, targetDelta, c.rightEyeMask, c.headUp, isUpperR, isLowerR, restGapR);
 
-            int lidCount = 0, retractCount = 0;
-            float retractThresh = c.hasEyeCenters ? 0.45f * Mathf.Max(c.leftEyeRadius, c.rightEyeRadius) : (0.006f * c.localUnitsPerMeter);
-            for (int i = 0; i < verts.Length; i++)
-            {
-                if (c.eyelidMask[i] <= 0.25f) continue;
-                lidCount++;
-                if (Vector3.Dot(targetDelta[i], c.headForward) < -retractThresh) retractCount++;
-            }
-            info.retractRatio = lidCount > 0 ? (float)retractCount / lidCount : 0f;
-
             bool highL = (info.cosL >= 0.72f && info.rhoL >= 0.55f && info.rhoL <= 1.75f) || (info.apertureRedL >= 0.65f && info.cosL >= 0.35f);
             bool highR = (info.cosR >= 0.72f && info.rhoR >= 0.55f && info.rhoR <= 1.75f) || (info.apertureRedR >= 0.65f && info.cosR >= 0.35f);
             bool bordL = !highL && ((info.cosL >= 0.50f && info.rhoL >= 0.30f) || info.apertureRedL >= 0.45f);
@@ -2372,7 +2327,6 @@ namespace lilMCR.FaceFix
                 if (ln == "vrc.v_sil" || ln == "sil") return;
                 info.mouthConfidence = TargetConfidence.High;
                 info.side |= TargetSide.Mouth;
-                info.mouthEnergyRatio = 1f;
                 return;
             }
 
@@ -2385,7 +2339,6 @@ namespace lilMCR.FaceFix
             float totalE2 = 0f;
             for (int i = 0; i < targetDelta.Length; i++) totalE2 += targetDelta[i].sqrMagnitude;
             float ratio = totalE2 > 1e-12f ? mouthE2 / totalE2 : 0f;
-            info.mouthEnergyRatio = ratio;
 
             if (ratio >= 0.50f)
             {
@@ -2399,7 +2352,7 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static void ScanAvatarAnimations(GameObject avatarRoot, SkinnedMeshRenderer smr, HashSet<string> animZero, HashSet<string> animActive,
+        static void ScanAvatarAnimations(GameObject avatarRoot, SkinnedMeshRenderer smr, HashSet<string> animActive,
             Dictionary<string, float> animHeld)
         {
             if (avatarRoot == null || smr == null) return;
@@ -2425,13 +2378,12 @@ namespace lilMCR.FaceFix
                     if (b.propertyName == null || !b.propertyName.StartsWith(prefix, StringComparison.Ordinal)) continue;
                     string shape = b.propertyName.Substring(prefix.Length);
                     bool heldOpen = !animHeld.TryGetValue(shape, out float held) || !float.IsNaN(held);
-                    if (!heldOpen && animZero.Contains(shape) && animActive.Contains(shape)) continue;
+                    if (!heldOpen && animActive.Contains(shape)) continue;
                     AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
                     if (curve == null || curve.length == 0) continue;
                     for (int k = 0; k < curve.length; k++)
                     {
                         float v = curve[k].value;
-                        if (Mathf.Abs(v) <= 0.01f) animZero.Add(shape);
                         if (Mathf.Abs(v) > 0.01f) animActive.Add(shape);
                     }
                     if (!heldOpen || FaceFixAnimPatch.Holds(curve, 0f)) continue;
@@ -2519,9 +2471,8 @@ namespace lilMCR.FaceFix
         }
 
         static void ComputeMouthRegionStats(Vector3[] deltaV, FaceFixMeshCache c,
-            out float skinMouthUnitPeak, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth)
+            out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth)
         {
-            skinMouthUnitPeak = 0f;
             coreSkinMouthUnitPeak = 0f;
             mouthMaskEnergyRatio = 0f;
             isRigidWholeMouth = false;
@@ -2529,7 +2480,6 @@ namespace lilMCR.FaceFix
 
             double totalE2 = 0.0;
             double mouthE2 = 0.0;
-            float skinMouthMaxSq = 0f;
             float coreSkinMouthMaxSq = 0f;
 
             float skinSumW = 0f, skinMovedW = 0f;
@@ -2559,11 +2509,7 @@ namespace lilMCR.FaceFix
                 mouthE2 += mm * sq;
 
                 bool isSkin = !hasSkinComp || weldComp[v2w[v]] == skinComp;
-                if (isSkin)
-                {
-                    if (sq > skinMouthMaxSq) skinMouthMaxSq = sq;
-                    if (mm >= 0.75f && sq > coreSkinMouthMaxSq) coreSkinMouthMaxSq = sq;
-                }
+                if (isSkin && mm >= 0.75f && sq > coreSkinMouthMaxSq) coreSkinMouthMaxSq = sq;
 
                 if (mm > 0.25f)
                 {
@@ -2584,7 +2530,6 @@ namespace lilMCR.FaceFix
                 }
             }
 
-            skinMouthUnitPeak = Mathf.Sqrt(skinMouthMaxSq);
             coreSkinMouthUnitPeak = Mathf.Sqrt(coreSkinMouthMaxSq);
             mouthMaskEnergyRatio = totalE2 > 1e-12 ? (float)(mouthE2 / totalE2) : 0f;
 
