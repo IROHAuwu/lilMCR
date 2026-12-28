@@ -254,11 +254,13 @@ namespace Macaron.Hair
             subMesh = -1; triangle = -1; point = default;
             if (world == null) return false;
             float best = float.MaxValue;
+            Vector3 origin = ray.origin, dir = ray.direction;
             for (int s = 0; s < triangles.Length; s++)
             {
                 var tris = triangles[s];
                 for (int t = 0; t < tris.Length / 3; t++)
                 {
+                    if (MissesTriangle(origin, dir, ref world[tris[t * 3]], ref world[tris[t * 3 + 1]], ref world[tris[t * 3 + 2]])) continue;
                     if (RayTriangle(ray, world[tris[t * 3]], world[tris[t * 3 + 1]], world[tris[t * 3 + 2]], out float d) && d < best)
                     {
                         best = d; subMesh = s; triangle = t;
@@ -268,6 +270,17 @@ namespace Macaron.Hair
             if (subMesh < 0) return false;
             point = ray.GetPoint(best);
             return true;
+        }
+
+        // The first half of RayTriangle without Vector3 calls. The limits are wider than there, so RayTriangle alone decides close cases.
+        // The casts round like the Vector3 fields do; without them a Mono that keeps doubles in between differs for edge-on triangles.
+        static bool MissesTriangle(in Vector3 o, in Vector3 d, ref Vector3 a, ref Vector3 b, ref Vector3 c)
+        {
+            float ex = (float)(c.x - a.x), ey = (float)(c.y - a.y), ez = (float)(c.z - a.z);
+            float px = (float)(d.y * ez - d.z * ey), py = (float)(d.z * ex - d.x * ez), pz = (float)(d.x * ey - d.y * ex);
+            float det = (float)(b.x - a.x) * px + (float)(b.y - a.y) * py + (float)(b.z - a.z) * pz;
+            float u = ((float)(o.x - a.x) * px + (float)(o.y - a.y) * py + (float)(o.z - a.z) * pz) / det;
+            return u < -0.001f || u > 1.001f;
         }
 
         static bool RayTriangle(Ray r, Vector3 a, Vector3 b, Vector3 c, out float dist)
