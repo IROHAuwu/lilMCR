@@ -800,8 +800,8 @@ namespace lilMCR.PCSS
             }
 
             Transform root = avatar.transform;
-            Bounds bounds = AvatarBounds(avatar);
-            Vector3 centerWS = AvatarCenter(avatar, bounds);
+            Bounds? bounds = null;
+            Vector3 centerWS = AvatarCenter(avatar, ref bounds);
             Vector3 vecWS = light.transform.position - centerWS;
             float distance = vecWS.magnitude;
             if(distance < 1e-4f) return false;
@@ -876,10 +876,10 @@ namespace lilMCR.PCSS
         {
             hierarchyChanged = false;
             Transform root = avatar.transform;
-            Bounds bounds = AvatarBounds(avatar);
-            Vector3 centerWS = AvatarCenter(avatar, bounds);
+            Bounds? bounds = null;
+            Vector3 centerWS = AvatarCenter(avatar, ref bounds);
             // Tight radius (the cone decides how many shadow-map texels land on the avatar), times the user's coverage.
-            float radius = AvatarRadius(avatar, centerWS, bounds) * GetCoverage(avatar);
+            float radius = AvatarRadius(avatar, centerWS, ref bounds) * GetCoverage(avatar);
 
             Vector3 d = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
             float yawDeg, pitchDeg;
@@ -1076,9 +1076,9 @@ namespace lilMCR.PCSS
             float cotangent = 1f / Mathf.Tan(halfAngle);
             // Less than half an ID step; compare matrix values without per-vertex atan.
             float tolerance = (1f + cotangent * cotangent) * Mathf.Deg2Rad * (0.35f / 1024f) * 0.5f;
-            Bounds bounds = AvatarBounds(avatar);
-            Vector3 center = AvatarCenter(avatar, bounds);
-            float radius = AvatarRadius(avatar, center, bounds) * GetCoverage(avatar);
+            Bounds? bounds = null;
+            Vector3 center = AvatarCenter(avatar, ref bounds);
+            float radius = AvatarRadius(avatar, center, ref bounds) * GetCoverage(avatar);
             float originalNear = Mathf.Max(0.1f, Vector3.Distance(light.transform.position, center) - radius * 1.5f);
             // Extend the original caster interval toward the light for pose margin.
             float sourceNear = originalNear * 0.5f;
@@ -1155,7 +1155,8 @@ namespace lilMCR.PCSS
             Light l = FindLight(avatar);
             if(l == null) return false;
             Transform root = avatar.transform;
-            Vector3 w = l.transform.position - AvatarCenter(avatar, AvatarBounds(avatar));
+            Bounds? bounds = null;
+            Vector3 w = l.transform.position - AvatarCenter(avatar, ref bounds);
             if(w.sqrMagnitude < 1e-8f) return false;
             w.Normalize();
             direction = new Vector3(Vector3.Dot(w, -root.right), Vector3.Dot(w, root.up), Vector3.Dot(w, root.forward));
@@ -1249,7 +1250,7 @@ namespace lilMCR.PCSS
         };
         private const float BoneMargin = 0.22f;
 
-        private static float AvatarRadius(GameObject avatar, Vector3 center, Bounds bounds)
+        private static float AvatarRadius(GameObject avatar, Vector3 center, ref Bounds? bounds)
         {
             Animator animator = avatar.GetComponent<Animator>();
             if(animator != null && animator.isHuman)
@@ -1262,7 +1263,8 @@ namespace lilMCR.PCSS
                 }
                 if(r > 0.1f) return r + BoneMargin;
             }
-            return Mathf.Max(bounds.extents.magnitude * 0.85f, 0.3f);
+            if(bounds == null) bounds = AvatarBounds(avatar);
+            return Mathf.Max(bounds.Value.extents.magnitude * 0.85f, 0.3f);
         }
 
         // Coverage: how much larger than the computed radius the light covers (Batch Settings), per avatar.
@@ -1344,7 +1346,8 @@ namespace lilMCR.PCSS
         {
             Light l = FindLight(avatar);
             if(l == null) return 0f;
-            float d = Vector3.Distance(l.transform.position, AvatarCenter(avatar, AvatarBounds(avatar)));
+            Bounds? bounds = null;
+            float d = Vector3.Distance(l.transform.position, AvatarCenter(avatar, ref bounds));
             float width = 2f * d * Mathf.Tan(l.spotAngle * 0.5f * Mathf.Deg2Rad);
             return width / Mathf.Max(GetShadowResolution(avatar), 1) * 1000f;
         }
@@ -1363,8 +1366,8 @@ namespace lilMCR.PCSS
             return b;
         }
 
-        // Chest (humanoid) or the bounds center.
-        private static Vector3 AvatarCenter(GameObject avatar, Bounds bounds)
+        // Chest (humanoid) or the bounds center. bounds is only filled when it is needed: it walks every renderer.
+        private static Vector3 AvatarCenter(GameObject avatar, ref Bounds? bounds)
         {
             Animator animator = avatar.GetComponent<Animator>();
             if(animator != null && animator.isHuman)
@@ -1373,7 +1376,8 @@ namespace lilMCR.PCSS
                 if(chest == null) chest = animator.GetBoneTransform(HumanBodyBones.Spine);
                 if(chest != null) return chest.position;
             }
-            return bounds.center;
+            if(bounds == null) bounds = AvatarBounds(avatar);
+            return bounds.Value.center;
         }
 
         //------------------------------------------------------------------------------------------
