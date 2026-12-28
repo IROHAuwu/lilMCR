@@ -1806,17 +1806,16 @@ namespace liltoon_MCR.Indent
             public string Name;
             public Vector3 KnuckleLocalPos;
             public Vector3 TipLocalPos;
-            public float Radius;
             public bool IsLittle;
         }
 
         private static readonly FingerSpec[] FingerSpecs =
         {
-            new FingerSpec { Name = "Thumb",  KnuckleLocalPos = new Vector3(-0.026f, -0.006f, 0.006f), TipLocalPos = new Vector3(-0.046f, 0.016f, 0.022f), Radius = 0.0060f, IsLittle = false },
-            new FingerSpec { Name = "Index",  KnuckleLocalPos = new Vector3(-0.022f,  0.012f, 0.002f), TipLocalPos = new Vector3(-0.024f, 0.064f, 0.018f), Radius = 0.0060f, IsLittle = false },
-            new FingerSpec { Name = "Middle", KnuckleLocalPos = new Vector3(-0.006f,  0.014f, 0.002f), TipLocalPos = new Vector3(-0.006f, 0.072f, 0.022f), Radius = 0.0060f, IsLittle = false },
-            new FingerSpec { Name = "Ring",   KnuckleLocalPos = new Vector3( 0.010f,  0.012f, 0.002f), TipLocalPos = new Vector3( 0.011f, 0.066f, 0.018f), Radius = 0.0060f, IsLittle = false },
-            new FingerSpec { Name = "Little", KnuckleLocalPos = new Vector3( 0.025f,  0.008f, 0.002f), TipLocalPos = new Vector3( 0.027f, 0.052f, 0.012f), Radius = 0.0045f, IsLittle = true  },
+            new FingerSpec { Name = "Thumb",  KnuckleLocalPos = new Vector3(-0.026f, -0.006f, 0.006f), TipLocalPos = new Vector3(-0.046f, 0.016f, 0.022f), IsLittle = false },
+            new FingerSpec { Name = "Index",  KnuckleLocalPos = new Vector3(-0.022f,  0.012f, 0.002f), TipLocalPos = new Vector3(-0.024f, 0.064f, 0.018f), IsLittle = false },
+            new FingerSpec { Name = "Middle", KnuckleLocalPos = new Vector3(-0.006f,  0.014f, 0.002f), TipLocalPos = new Vector3(-0.006f, 0.072f, 0.022f), IsLittle = false },
+            new FingerSpec { Name = "Ring",   KnuckleLocalPos = new Vector3( 0.010f,  0.012f, 0.002f), TipLocalPos = new Vector3( 0.011f, 0.066f, 0.018f), IsLittle = false },
+            new FingerSpec { Name = "Little", KnuckleLocalPos = new Vector3( 0.025f,  0.008f, 0.002f), TipLocalPos = new Vector3( 0.027f, 0.052f, 0.012f), IsLittle = true  },
         };
 
         /// <summary>
