@@ -5,8 +5,6 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
-using UnityEditor.SceneManagement;
-using Object=UnityEngine.Object;
 
 namespace Chromaloom
 {

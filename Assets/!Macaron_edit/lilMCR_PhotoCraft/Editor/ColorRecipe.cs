@@ -2,7 +2,6 @@ using static Chromaloom.PhotoCraftText;
 using UnityEngine;
 using UnityEditor;
 using System;
-using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 

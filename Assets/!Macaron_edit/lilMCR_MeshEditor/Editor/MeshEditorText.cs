@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using liltoon_MCR;
 
 namespace liltoon_MCR.MeshEditor
 {

@@ -3,7 +3,6 @@ using System;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
-using Object=UnityEngine.Object;
 namespace Chromaloom
 {
     // Adapted from PhotoCraft Studio theme / tool sections (see ThirdPartyNotices).
