@@ -1138,8 +1138,7 @@ namespace liltoon_MCR.Indent
                 {
                     ProxyBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
                     ProxyBlock.GetVectorArray(DataPropId, ProxyDataScratch);
-                    if ((ProxyTransformScratch.Count == 0 && ProxyDataScratch.Count == 0) ||
-                        IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch)) continue;
+                    if (ProxyTransformScratch.Count == 0 && ProxyDataScratch.Count == 0) continue;
                     PrepareZeroBuffers();
                     ProxyBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
                     ProxyBlock.SetVectorArray(DataPropId, DataBuffer);
@@ -1640,8 +1639,7 @@ namespace liltoon_MCR.Indent
                     r.GetPropertyBlock(SharedBlock);
                     SharedBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
                     SharedBlock.GetVectorArray(DataPropId, ProxyDataScratch);
-                    if ((ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0) &&
-                        !IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch))
+                    if (ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0)
                     {
                         SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
                         SharedBlock.SetVectorArray(DataPropId, DataBuffer);
@@ -1674,8 +1672,7 @@ namespace liltoon_MCR.Indent
                     r.GetPropertyBlock(SharedBlock);
                     SharedBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
                     SharedBlock.GetVectorArray(DataPropId, ProxyDataScratch);
-                    if ((ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0) &&
-                        !IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch))
+                    if (ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0)
                     {
                         SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
                         SharedBlock.SetVectorArray(DataPropId, DataBuffer);
@@ -1710,19 +1707,6 @@ namespace liltoon_MCR.Indent
                 if (changed) restored++;
             }
             return restored;
-        }
-
-        private static bool IsClearedContactBlock(List<Matrix4x4> transforms, List<Vector4> data)
-        {
-            if (transforms.Count != BufferSize || data.Count != BufferSize) return false;
-            Vector4 clearedSelf = new Vector4(IntToFloatBits(-1), IntToFloatBits(0), 0f, 0f);
-            if (data[SelfIndex] != clearedSelf) return false;
-            for (int i = 0; i < BufferSize; i++)
-            {
-                if (transforms[i] != Matrix4x4.identity) return false;
-                if (i != SelfIndex && data[i] != Vector4.zero) return false;
-            }
-            return true;
         }
 
         public static void ClearAllTrackedPreviewMPB()
