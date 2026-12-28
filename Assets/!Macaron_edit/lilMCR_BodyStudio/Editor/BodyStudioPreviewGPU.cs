@@ -2323,20 +2323,19 @@ namespace lilMCR.BodyStudio
 
         private static Vector3 InvertAffinePoint(in Matrix4x4 m, Vector3 p)
         {
-            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
-            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
-            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
-            Vector3 t = new Vector3(m.m03, m.m13, m.m23);
+            // Casts as in TransformNormalSafe.
+            float r0x = (float)(m.m11 * m.m22 - m.m21 * m.m12), r0y = (float)(m.m21 * m.m02 - m.m01 * m.m22), r0z = (float)(m.m01 * m.m12 - m.m11 * m.m02);
+            float det = (float)(m.m00 * r0x + m.m10 * r0y + m.m20 * r0z);
+            float dx = (float)(p.x - m.m03), dy = (float)(p.y - m.m13), dz = (float)(p.z - m.m23);
+            if (Mathf.Abs(det) < 1e-10f) return new Vector3(dx, dy, dz);
 
-            Vector3 r0 = Vector3.Cross(c1, c2);
-            Vector3 r1 = Vector3.Cross(c2, c0);
-            Vector3 r2 = Vector3.Cross(c0, c1);
-            float det = Vector3.Dot(c0, r0);
-            if (Mathf.Abs(det) < 1e-10f) return p - t;
-
-            float invDet = 1f / det;
-            Vector3 d = p - t;
-            return new Vector3(Vector3.Dot(r0, d), Vector3.Dot(r1, d), Vector3.Dot(r2, d)) * invDet;
+            float r1x = (float)(m.m12 * m.m20 - m.m22 * m.m10), r1y = (float)(m.m22 * m.m00 - m.m02 * m.m20), r1z = (float)(m.m02 * m.m10 - m.m12 * m.m00);
+            float r2x = (float)(m.m10 * m.m21 - m.m20 * m.m11), r2y = (float)(m.m20 * m.m01 - m.m00 * m.m21), r2z = (float)(m.m00 * m.m11 - m.m10 * m.m01);
+            float invDet = (float)(1f / det);
+            return new Vector3(
+                (float)(r0x * dx + r0y * dy + r0z * dz) * invDet,
+                (float)(r1x * dx + r1y * dy + r1z * dz) * invDet,
+                (float)(r2x * dx + r2y * dy + r2z * dz) * invDet);
         }
 
         private static float ComputeShrinkScaleAlongNormal(in Matrix4x4 mPre, in Matrix4x4 mPost, Vector3 worldNormal)
@@ -2365,12 +2364,13 @@ namespace lilMCR.BodyStudio
 
         private static Vector3 TransformNormalByTranspose(in Matrix4x4 m, Vector3 n)
         {
-            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
-            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
-            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
-            Vector3 tn = new Vector3(Vector3.Dot(c0, n), Vector3.Dot(c1, n), Vector3.Dot(c2, n));
-            float sq = tn.sqrMagnitude;
-            return sq > 1e-16f ? tn * (1f / Mathf.Sqrt(sq)) : n;
+            float x = (float)(m.m00 * n.x + m.m10 * n.y + m.m20 * n.z);
+            float y = (float)(m.m01 * n.x + m.m11 * n.y + m.m21 * n.z);
+            float z = (float)(m.m02 * n.x + m.m12 * n.y + m.m22 * n.z);
+            float sq = (float)(x * x + y * y + z * z);
+            if (!(sq > 1e-16f)) return n;
+            float k = (float)(1f / Mathf.Sqrt(sq));
+            return new Vector3(x * k, y * k, z * k);
         }
 
         private static int ComputeMaxHashNodesCap()

@@ -1101,20 +1101,21 @@ namespace lilMCR.BodyStudio
         public static Vector3 TransformNormalSafe(in Matrix4x4 m, Vector3 n)
         {
             // Cofactor transpose (adjugate transpose) handles non-uniform scale without requiring matrix.inverse.
-            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
-            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
-            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
-            Vector3 r0 = Vector3.Cross(c1, c2);
-            Vector3 r1 = Vector3.Cross(c2, c0);
-            Vector3 r2 = Vector3.Cross(c0, c1);
-            float det = Vector3.Dot(c0, r0);
-            Vector3 tn = new Vector3(
-                r0.x * n.x + r1.x * n.y + r2.x * n.z,
-                r0.y * n.x + r1.y * n.y + r2.y * n.z,
-                r0.z * n.x + r1.z * n.y + r2.z * n.z);
-            if (det < 0f) tn = -tn;
-            float sq = tn.sqrMagnitude;
-            if (sq > 1e-16f) return tn * (1f / Mathf.Sqrt(sq));
+            // Runs for every vertex of a slider step. Mono may keep more digits between the steps; the casts round as Vector3 fields would.
+            float r0x = (float)(m.m11 * m.m22 - m.m21 * m.m12), r0y = (float)(m.m21 * m.m02 - m.m01 * m.m22), r0z = (float)(m.m01 * m.m12 - m.m11 * m.m02);
+            float r1x = (float)(m.m12 * m.m20 - m.m22 * m.m10), r1y = (float)(m.m22 * m.m00 - m.m02 * m.m20), r1z = (float)(m.m02 * m.m10 - m.m12 * m.m00);
+            float r2x = (float)(m.m10 * m.m21 - m.m20 * m.m11), r2y = (float)(m.m20 * m.m01 - m.m00 * m.m21), r2z = (float)(m.m00 * m.m11 - m.m10 * m.m01);
+            float det = (float)(m.m00 * r0x + m.m10 * r0y + m.m20 * r0z);
+            float x = (float)(r0x * n.x + r1x * n.y + r2x * n.z);
+            float y = (float)(r0y * n.x + r1y * n.y + r2y * n.z);
+            float z = (float)(r0z * n.x + r1z * n.y + r2z * n.z);
+            if (det < 0f) { x = -x; y = -y; z = -z; }
+            float sq = (float)(x * x + y * y + z * z);
+            if (sq > 1e-16f)
+            {
+                float k = (float)(1f / Mathf.Sqrt(sq));
+                return new Vector3(x * k, y * k, z * k);
+            }
             Vector3 fallback = m.MultiplyVector(n);
             float fsq = fallback.sqrMagnitude;
             return fsq > 1e-16f ? fallback * (1f / Mathf.Sqrt(fsq)) : Vector3.up;
