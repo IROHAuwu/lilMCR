@@ -757,49 +757,6 @@ namespace lilMCR.BodyStudio
         }
 
         /// <summary>
-        /// Contract overload accepting raw reference meshes and pre/post skinning matrices for targetSmr.
-        /// Reference meshes without bones are treated as already posed in world space.
-        /// </summary>
-        public Mesh SolvePreviewMesh(
-            SkinnedMeshRenderer targetSmr,
-            Mesh sourceMesh,
-            IReadOnlyList<Mesh> bodyReferenceMeshes,
-            IReadOnlyList<Matrix4x4> preBoneMatrices,
-            IReadOnlyList<Matrix4x4> postBoneMatrices,
-            BodyClothSettings settings,
-            out string fallbackWarning)
-        {
-            fallbackWarning = null;
-            if (targetSmr == null || sourceMesh == null || sourceMesh.vertexCount == 0)
-                return null;
-
-            Matrix4x4[] preSkins = ToMatrixArray(preBoneMatrices, targetSmr, sourceMesh, null);
-            Matrix4x4[] postSkins = ToMatrixArray(postBoneMatrices, targetSmr, sourceMesh, null);
-
-            var bodyInputs = new List<BodyRefMeshData>(bodyReferenceMeshes != null ? bodyReferenceMeshes.Count : 0);
-            if (bodyReferenceMeshes != null)
-            {
-                for (int i = 0; i < bodyReferenceMeshes.Count; i++)
-                {
-                    Mesh bm = bodyReferenceMeshes[i];
-                    if (bm == null || bm.vertexCount == 0) continue;
-                    bodyInputs.Add(BuildWorldMeshInput(bm));
-                }
-            }
-
-            return SolveInternal(
-                targetSmr,
-                sourceMesh,
-                bodyInputs,
-                preSkins,
-                postSkins,
-                targetSmr.transform.localToWorldMatrix,
-                targetSmr.transform.localToWorldMatrix,
-                settings,
-                out fallbackWarning);
-        }
-
-        /// <summary>
         /// Full avatar-aware overload used by BodyStudioPreviewFilter with live body reference renderers,
         /// optional un-wiped BlendShape weight sources, and pre/post bone world matrices.
         /// </summary>
@@ -1120,31 +1077,6 @@ namespace lilMCR.BodyStudio
             public Matrix4x4 FallbackPreWorld;
             public Matrix4x4 FallbackPostWorld;
             public int Signature;
-        }
-
-        private static BodyRefMeshData BuildWorldMeshInput(Mesh mesh)
-        {
-            Vector3[] pos = mesh.vertices;
-            Vector3[] nrm = mesh.normals;
-            if (nrm == null || nrm.Length != pos.Length)
-                nrm = BodyStudioMeshEval.ComputeAreaWeightedNormals(pos, mesh);
-
-            int vc = pos.Length;
-            int[] tris = BodySurfaceBvh.CollectActiveNonCollapsedTriangles(null, mesh, false);
-            return new BodyRefMeshData
-            {
-                RestPos = pos,
-                RestNormals = nrm,
-                BoneIndices = new Vector4[vc],
-                BoneWeights = new Vector4[vc],
-                Indices = tris,
-                TriBoundaryFlags = BodySurfaceBvh.ComputeTriangleBoundaryFlags(pos, tris),
-                PreSkinMats = new[] { Matrix4x4.identity },
-                PostSkinMats = new[] { Matrix4x4.identity },
-                FallbackPreWorld = Matrix4x4.identity,
-                FallbackPostWorld = Matrix4x4.identity,
-                Signature = mesh.GetInstanceID() ^ (vc * 397),
-            };
         }
 
         private BodyRefMeshData BuildRendererBodyInput(
@@ -1513,19 +1445,6 @@ namespace lilMCR.BodyStudio
             entry.IsOverflow = !TryReserveRestSlot(cacheKey);
             if (!entry.IsOverflow) _restCache[cacheKey] = entry;
             return entry;
-        }
-
-        private static Matrix4x4[] BuildRawRestSkins(SkinnedMeshRenderer smr, Mesh mesh)
-        {
-            Transform[] bones = smr.bones;
-            Matrix4x4[] binds = mesh.bindposes;
-            var mats = new Matrix4x4[bones.Length];
-            for (int b = 0; b < bones.Length; b++)
-            {
-                Matrix4x4 bind = binds != null && b < binds.Length ? binds[b] : Matrix4x4.identity;
-                mats[b] = bones[b] != null ? bones[b].localToWorldMatrix * bind : smr.transform.localToWorldMatrix * bind;
-            }
-            return mats;
         }
 
         private static int HashMatrix(int h, Matrix4x4 m)
@@ -2419,22 +2338,6 @@ namespace lilMCR.BodyStudio
             dst.m10 += src.m10 * w; dst.m11 += src.m11 * w; dst.m12 += src.m12 * w; dst.m13 += src.m13 * w;
             dst.m20 += src.m20 * w; dst.m21 += src.m21 * w; dst.m22 += src.m22 * w; dst.m23 += src.m23 * w;
             dst.m30 += src.m30 * w; dst.m31 += src.m31 * w; dst.m32 += src.m32 * w; dst.m33 += src.m33 * w;
-        }
-
-        private static Matrix4x4[] ToMatrixArray(
-            IReadOnlyList<Matrix4x4> list,
-            SkinnedMeshRenderer smr,
-            Mesh mesh,
-            Matrix4x4[] fallback)
-        {
-            if (list != null && list.Count > 0)
-            {
-                var arr = new Matrix4x4[list.Count];
-                for (int i = 0; i < list.Count; i++) arr[i] = list[i];
-                return arr;
-            }
-            if (fallback != null) return fallback;
-            return smr != null && mesh != null ? BuildRawRestSkins(smr, mesh) : null;
         }
 
         private static bool IsSingular3x3(in Vector3 c0, in Vector3 c1, in Vector3 c2, float det)
