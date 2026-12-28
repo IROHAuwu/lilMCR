@@ -42,7 +42,6 @@ namespace liltoon_MCR
         public sealed class LegacyObjectInfo
         {
             public GameObject Object;
-            public string LegacyName;
             public string TargetName;
             public bool CanMove;
             public bool IsWorldShadow;
@@ -55,7 +54,6 @@ namespace liltoon_MCR
             public int MovedCount;
             public int SkippedPrefabCount;
             public int RewrittenClipsCount;
-            public bool SyncedLightAdjuster;
             public bool Cancelled;
             public List<string> ExternalClipWarnings;
             public string Summary;
@@ -183,20 +181,6 @@ namespace liltoon_MCR
             return FindChild(avatar, WorldShadowName, LegacyWorldShadowName);
         }
 
-        public static Transform FindParamCompressor(GameObject avatar)
-        {
-            Transform named = FindChild(avatar, ParamCompressorName, LegacyParamCompressorName);
-            if(named != null) return named;
-            return FindByComponentTypeName(avatar, "MacaronParamCompressor");
-        }
-
-        public static Transform FindSheerHair(GameObject avatar)
-        {
-            Transform named = FindChild(avatar, SheerHairName, LegacySheerHairName);
-            if(named != null) return named;
-            return FindByComponentTypeName(avatar, "MacaronSheerHair");
-        }
-
         public static Transform FindIndent(GameObject avatar)
         {
             Transform named = FindChild(avatar, IndentName, LegacyIndentName);
@@ -209,20 +193,6 @@ namespace liltoon_MCR
             Transform named = FindChild(avatar, BodyStudioName, null);
             if(named != null) return named;
             return FindByComponentTypeName(avatar, "MacaronBodyStudio");
-        }
-
-        public static Transform FindColorChanger(GameObject avatar)
-        {
-            if(avatar == null) return null;
-            Transform named = FindChild(avatar, ColorChangerName, LegacyColorChangerName);
-            if(named != null && HasComponentTypeName(named.gameObject, "MacaronColorChanger")) return named;
-            foreach(Component c in avatar.GetComponentsInChildren<Component>(true))
-            {
-                if(c == null || c.GetType().Name != "MacaronColorChanger") continue;
-                GameObject scopeObj = ReadColorChangerScope(c);
-                if(scopeObj == avatar) return c.transform;
-            }
-            return null;
         }
 
         /// <summary>
@@ -331,7 +301,6 @@ namespace liltoon_MCR
             return new LegacyObjectInfo
             {
                 Object = child.gameObject,
-                LegacyName = child.name,
                 TargetName = targetName,
                 CanMove = CanRestructure(child.gameObject),
                 IsWorldShadow = isWorldShadow,
@@ -536,7 +505,6 @@ namespace liltoon_MCR
             if(needSyncLights || FindLightAdjuster(avatar) != null)
             {
                 MacaronLightAdjuster.SyncManagedLights(avatar);
-                res.SyncedLightAdjuster = true;
             }
             MacaronLightAdjuster.ConsolidateRootMenu(avatar);
 
