@@ -57,10 +57,8 @@ namespace lilMCR.BodyStudio
     {
         public bool Succeeded;
         public bool WasClamped;
-        public int Iterations;
         public float TargetCm;
         public float AchievedCm;
-        public float AppliedScaleMultiplier;
     }
 
     /// <summary>
@@ -351,14 +349,14 @@ namespace lilMCR.BodyStudio
             BodyFineParams localBaseFine = baseFine;
             BodyProtectionSettings localProt = prot;
 
-            GetScaleBoundsForKind(cache, measureKind, useBreastParams, in localBaseMain, in localBaseFine, out float kMin, out float kMax);
+            GetScaleBoundsForKind(measureKind, useBreastParams, in localBaseMain, out float kMin, out float kMax);
             GetAvatarBasis(avatarRoot.transform, out Vector3 right, out Vector3 up, out Vector3 forward);
 
             float EvaluateAtK(float k, out bool sliceValid)
             {
                 BodyMainParams testMain = localBaseMain;
                 BodyFineParams testFine = localBaseFine;
-                ApplyScaleFactorForKind(measureKind, useBreastParams, k, ref testMain, ref testFine);
+                ApplyScaleFactorForKind(measureKind, useBreastParams, k, ref testMain);
 
                 BodyStudioBoneResolver.ComputePrePostBoneMatrices(
                     avatarRoot,
@@ -384,9 +382,7 @@ namespace lilMCR.BodyStudio
             if (Mathf.Abs(errCur) <= SolverToleranceCm)
             {
                 result.Succeeded = true;
-                result.Iterations = 1;
                 result.AchievedCm = curCm;
-                result.AppliedScaleMultiplier = 1f;
                 return result;
             }
 
@@ -394,7 +390,6 @@ namespace lilMCR.BodyStudio
             float hiK;
             float fLo;
             float fHi;
-            int evalCount = 1;
 
             if (errCur < 0f)
             {
@@ -403,31 +398,25 @@ namespace lilMCR.BodyStudio
                 {
                     result.Succeeded = true;
                     result.WasClamped = true;
-                    result.Iterations = evalCount;
                     result.AchievedCm = curCm;
-                    result.AppliedScaleMultiplier = 1f;
                     return result;
                 }
 
                 float maxCm = EvaluateAtK(kMax, out bool maxValid);
-                evalCount++;
                 if (!maxValid || maxCm <= curCm + 0.02f)
                 {
                     result.Succeeded = false;
                     result.AchievedCm = curCm;
-                    result.AppliedScaleMultiplier = 1f;
                     return result;
                 }
 
                 if (maxCm <= clampedTarget + SolverToleranceCm)
                 {
-                    ApplyScaleFactorForKind(measureKind, useBreastParams, kMax, ref draft.main, ref draft.fine);
+                    ApplyScaleFactorForKind(measureKind, useBreastParams, kMax, ref draft.main);
                     draft.Clamp();
                     result.Succeeded = true;
                     result.WasClamped = maxCm < clampedTarget - SolverToleranceCm;
-                    result.Iterations = evalCount;
                     result.AchievedCm = maxCm;
-                    result.AppliedScaleMultiplier = kMax;
                     return result;
                 }
 
@@ -443,31 +432,25 @@ namespace lilMCR.BodyStudio
                 {
                     result.Succeeded = true;
                     result.WasClamped = true;
-                    result.Iterations = evalCount;
                     result.AchievedCm = curCm;
-                    result.AppliedScaleMultiplier = 1f;
                     return result;
                 }
 
                 float minCm = EvaluateAtK(kMin, out bool minValid);
-                evalCount++;
                 if (!minValid || minCm >= curCm - 0.02f)
                 {
                     result.Succeeded = false;
                     result.AchievedCm = curCm;
-                    result.AppliedScaleMultiplier = 1f;
                     return result;
                 }
 
                 if (minCm >= clampedTarget - SolverToleranceCm)
                 {
-                    ApplyScaleFactorForKind(measureKind, useBreastParams, kMin, ref draft.main, ref draft.fine);
+                    ApplyScaleFactorForKind(measureKind, useBreastParams, kMin, ref draft.main);
                     draft.Clamp();
                     result.Succeeded = true;
                     result.WasClamped = minCm > clampedTarget + SolverToleranceCm;
-                    result.Iterations = evalCount;
                     result.AchievedCm = minCm;
-                    result.AppliedScaleMultiplier = kMin;
                     return result;
                 }
 
@@ -512,12 +495,10 @@ namespace lilMCR.BodyStudio
                 if (iter == 2 || iter == 4) refSpan = span;
 
                 float candCm = EvaluateAtK(candidate, out bool candValid);
-                evalCount++;
                 if (!candValid)
                 {
                     candidate = 0.5f * (loK + hiK);
                     candCm = EvaluateAtK(candidate, out candValid);
-                    evalCount++;
                     if (!candValid) break;
                 }
 
@@ -540,7 +521,6 @@ namespace lilMCR.BodyStudio
                 if (fCand < 0f)
                 {
                     loK = candidate;
-                    fLo = fCand;
                     ilLo = fCand;
                     if (lastUpdatedSide == -1) ilHi *= 0.5f;
                     lastUpdatedSide = -1;
@@ -548,7 +528,6 @@ namespace lilMCR.BodyStudio
                 else
                 {
                     hiK = candidate;
-                    fHi = fCand;
                     ilHi = fCand;
                     if (lastUpdatedSide == 1) ilLo *= 0.5f;
                     lastUpdatedSide = 1;
@@ -558,15 +537,13 @@ namespace lilMCR.BodyStudio
             bool converged = bestAbsErr <= SolverToleranceCm;
             if (converged)
             {
-                ApplyScaleFactorForKind(measureKind, useBreastParams, bestK, ref draft.main, ref draft.fine);
+                ApplyScaleFactorForKind(measureKind, useBreastParams, bestK, ref draft.main);
                 draft.Clamp();
             }
 
             result.Succeeded = converged;
             result.WasClamped = false;
-            result.Iterations = evalCount;
             result.AchievedCm = converged ? bestCm : curCm;
-            result.AppliedScaleMultiplier = converged ? bestK : 1f;
             return result;
         }
 
@@ -574,11 +551,9 @@ namespace lilMCR.BodyStudio
         // Aspect-Ratio-Locked Parameter Mapping
 
         private static void GetScaleBoundsForKind(
-            AvatarCircumferenceCache cache,
             BodyCircumferenceKind measureKind,
             bool useBreastParams,
             in BodyMainParams main,
-            in BodyFineParams fine,
             out float kMin,
             out float kMax)
         {
@@ -649,8 +624,7 @@ namespace lilMCR.BodyStudio
             BodyCircumferenceKind measureKind,
             bool useBreastParams,
             float k,
-            ref BodyMainParams main,
-            ref BodyFineParams fine)
+            ref BodyMainParams main)
         {
             switch (measureKind)
             {
