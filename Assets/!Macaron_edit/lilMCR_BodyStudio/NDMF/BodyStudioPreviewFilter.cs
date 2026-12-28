@@ -1731,7 +1731,7 @@ namespace lilMCR.BodyStudio
                     else
                     {
                         previewMesh = BodyStudioPreviewGPU.CreateSkeletonDeltaPreviewMesh(
-                            proxy, baseMesh, preWorld, postWorld, weightSrc, forceFast: isFastPass);
+                            proxy, baseMesh, preWorld, postWorld, weightSrc);
                     }
 
                     if (previewMesh != null)

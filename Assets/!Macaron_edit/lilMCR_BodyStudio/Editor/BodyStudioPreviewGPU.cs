@@ -803,8 +803,7 @@ namespace lilMCR.BodyStudio
             Mesh sourceMesh,
             IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
             IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
-            Renderer weightSourceRenderer = null,
-            bool forceFast = false)
+            Renderer weightSourceRenderer = null)
         {
             if (renderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
                 return null;
