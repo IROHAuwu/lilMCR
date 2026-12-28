@@ -47,6 +47,8 @@ namespace Macaron.Hair
         public bool angleFade = true;
         [Range(0f, 89f)] public float fadeStart = 30f;
         [Range(1f, 90f)] public float fadeEnd = 60f;
+        // The bangs turn opaque again where the eye / brow material itself is transparent. Off in components saved before this setting existed.
+        public bool followFade;
         public bool areaOcclusionOff = true;    // lilMCR: no occlusion / contact shadow inside the sheer area
 
         // Fake shadow
@@ -59,6 +61,8 @@ namespace Macaron.Hair
         [Range(0f, 0.03f)] public float shadowOffset = 0.002f;
         public bool shadowUseHairAlpha = true;
         public bool receiverContactShadowOff;   // lilMCR: contact shadow off on the receiving face materials
+
+        void Reset() { followFade = true; }
 
         public bool IsReceiver(int slot) { return slot >= 0 && slot < 32 && (receiverSlots & (1 << slot)) != 0; }
 

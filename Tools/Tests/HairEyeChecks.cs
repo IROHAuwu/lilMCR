@@ -514,6 +514,79 @@ public static class HairEyeChecks
         }
     }
 
+    // Follow fade: the alpha of a transparent brow limits the sheer area, a transparent highlight over the selected eye does not,
+    // and a component without the setting is built as before.
+    static void CheckFollowFade()
+    {
+        var made = new List<Object>();
+        try
+        {
+            var root = new GameObject("HairFollowFade"); root.AddComponent<Animator>(); made.Add(root);
+            Material Mat(string shader, string name) { var m = new Material(Shader.Find(shader)) { name = name }; made.Add(m); return m; }
+            SkinnedMeshRenderer Part(string name, Mesh part, params Material[] materials)
+            {
+                var g = new GameObject(name); g.transform.SetParent(root.transform, false); made.Add(part);
+                var r = g.AddComponent<SkinnedMeshRenderer>(); r.sharedMesh = part; r.sharedMaterials = materials; return r;
+            }
+            var points = new List<Vector3>();
+            int[] Quad(float x, float y, float w, float h, float z)
+            {
+                int first = points.Count;
+                for (int i = 0; i < 4; i++) points.Add(new Vector3(x + w * (i % 2), y + h * (i / 2), z));
+                return new[] { 0, 1, 2, 1, 3, 2 }.Select(i => i + first).ToArray();
+            }
+            // Skin with the brow over it, and an eye with its highlight. The unselected eye behind the skin must not count.
+            var skin = Quad(0, 1, 4, 4, 0); var eye = Quad(0, -2, 2, 2, 0); var hidden = Quad(0, 1, 4, 4, -1);
+            var highlight = Quad(.5f, -1.5f, .5f, .5f, .1f); var brow = Quad(1, 2, 2, 1, .1f);
+            var mesh = new Mesh { vertices = points.ToArray(), uv = points.Select(p => (Vector2)p).ToArray(), subMeshCount = 3 };
+            mesh.SetTriangles(skin, 0); mesh.SetTriangles(eye.Concat(hidden).ToArray(), 1); mesh.SetTriangles(highlight.Concat(brow).ToArray(), 2);
+            mesh.RecalculateNormals(); mesh.RecalculateTangents();
+            var brows = Mat("Hidden/lilToonTransparent", "Brow"); brows.SetFloat("_Cutoff", .25f); brows.SetFloat("_AlphaMaskMode", 2f); brows.SetTextureScale("_MainTex", new Vector2(2f, 3f));
+            var face = Part("Face", mesh, Mat("lilToon", "Skin"), Mat("lilToon", "Eye"), brows);
+            var strands = Part("Hair", new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } }, Mat("lilToon", "Hair"));
+            var holder = new GameObject("SheerHair"); holder.transform.SetParent(root.transform, false);
+            var s = holder.AddComponent(Find("Macaron.Hair.MacaronSheerHair")); var type = s.GetType();
+            Require((bool)type.GetField("followFade").GetValue(s), "a new component does not follow the fade");
+            type.GetField("face").SetValue(s, face);
+            var target = Activator.CreateInstance(Find("Macaron.Hair.HairTarget"));
+            target.GetType().GetField("renderer").SetValue(target, strands);
+            ((IList)type.GetField("hair").GetValue(s)).Add(target);
+            foreach (int slot in new[] { 1, 2 })
+            {
+                var area = Activator.CreateInstance(Find("Macaron.Hair.FaceSelection"));
+                area.GetType().GetField("subMesh").SetValue(area, slot);
+                area.GetType().GetField("triangles").SetValue(area, new[] { 0, 1, 2, 3 });
+                ((IList)type.GetField("selection").GetValue(s)).Add(area);
+            }
+            foreach (bool follow in new[] { false, true })
+                foreach (bool side in new[] { false, true })
+                {
+                    type.GetField("followFade").SetValue(s, follow); type.GetField("angleFade").SetValue(s, side);
+                    string what = $"follow {follow}, side fade {side}: ";
+                    var input = Find("Macaron.Hair.HairInput").GetMethod("FromRenderers", Static).Invoke(null, new object[] { s });
+                    object result = Find("Macaron.Hair.HairBuilder").GetMethod("Build", Static).Invoke(null, new object[] { s, input, true });
+                    try
+                    {
+                        Require(Field<string>(result, "error") == null, what + Field<string>(result, "error"));
+                        object output = Field<IDictionary>(result, "outputs")[face];
+                        var built = Field<Mesh>(output, "mesh"); var materials = Field<Material[]>(output, "materials");
+                        var masks = Enumerable.Range(0, built.subMeshCount).Where(i => materials[i] && materials[i].shader.name == "Hidden/Macaron/HairMask").ToLookup(i => materials[i].IsKeywordEnabled("_MH_ALPHA_ON"));
+                        int[] whole = eye.Concat(hidden).Concat(highlight).Concat(follow ? new int[0] : brow).ToArray();
+                        Require(masks[false].Count() == (side ? 3 : 1) && masks[false].All(i => built.GetTriangles(i).SequenceEqual(whole)), what + "whole triangles");
+                        Require(masks[true].Count() == (follow ? 3 : 0) && masks[true].All(i => built.GetTriangles(i).SequenceEqual(brow)), what + "fading triangles");
+                        Require(masks[true].Select(i => materials[i].GetFloat("_MHLevel")).SequenceEqual(follow ? new[] { 1f, 2f, 3f } : new float[0]), what + "levels");
+                        foreach (int i in masks[true])
+                            Require(materials[i].GetFloat("_MHCutoff") == .25f && materials[i].GetFloat("_MHAlphaMaskMode") == 2f && materials[i].GetFloat("_MHCutout") == 0f
+                                && materials[i].GetTextureScale("_MainTex") == new Vector2(2f, 3f), what + "alpha of the brow");
+                        int sheer = Field<Material[]>(Field<IDictionary>(result, "outputs")[strands], "materials").Count(m => m.name.Contains("Hair Sheer ") && !m.name.Contains("Depth"));
+                        Require(sheer == (follow || side ? 3 : 1), what + sheer + " sheer copies of the hair");
+                    }
+                    finally { result.GetType().GetMethod("Destroy").Invoke(result, null); }
+                }
+        }
+        finally { foreach (var o in made) if (o != null) Object.DestroyImmediate(o); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
@@ -542,6 +615,7 @@ public static class HairEyeChecks
         Test("hair of another avatar", CheckForeignRenderers);
         Test("hair part without a material slot", CheckHiddenHairPart);
         Test("hair area after faces were removed", CheckRemovedFaces);
+        Test("hair follows the fade of the brows", CheckFollowFade);
         Test("hair area after Modular Avatar removed faces", CheckFacesRemovedByModularAvatar);
         string result = $"GEOMETRY RESULT passed={passed} failed={failed}";
         Debug.Log(result);

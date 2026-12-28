@@ -166,7 +166,7 @@ namespace Macaron.Hair
             var sb = new System.Text.StringBuilder();
             sb.Append(s.face ? s.face.GetInstanceID() : 0).Append('|');
             if (s.hair != null) foreach (var h in s.hair) sb.Append(h?.renderer ? h.renderer.GetInstanceID() : 0).Append(':').Append(h?.slots ?? 0).Append(',');
-            sb.Append('|').Append(s.sheerBangs).Append(s.areaOcclusionOff).Append(s.hairOpacity).Append(s.angleFade).Append(s.fadeStart).Append(s.fadeEnd);
+            sb.Append('|').Append(s.sheerBangs).Append(s.areaOcclusionOff).Append(s.hairOpacity).Append(s.followFade).Append(s.angleFade).Append(s.fadeStart).Append(s.fadeEnd);
             if (s.selection != null) foreach (var sel in s.selection) if (sel?.triangles != null)
                 sb.Append('#').Append(sel.subMesh).Append(':').Append(sel.triangleCount).Append(':').Append(sel.triangles.Length).Append(':').Append(Hash(sel.triangles));
             sb.Append('|').Append(s.castShadow).Append(s.receiverSlots).Append(s.shadowTint).Append(s.shadowTexture ? s.shadowTexture.GetInstanceID() : 0)

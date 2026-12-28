@@ -328,6 +328,7 @@ namespace Macaron.Hair
             }
 
             // ---- Face
+            var levels = Levels(s);
             var face = Begin(s.face, faceIn, result, shadow, false);
             foreach (int i in receivers)
             {
@@ -338,7 +339,7 @@ namespace Macaron.Hair
             }
             if (see)
             {
-                AddMask(s, face, selection, receivers, qMask, result);
+                levels = AddMask(s, face, selection, receivers, qMask, result);
                 if (s.areaOcclusionOff)
                 {
                     var areaSources = isPluginBuild ? null : face.materials.ToArray();
@@ -414,7 +415,7 @@ namespace Macaron.Hair
                     var tris = w.mesh.GetTriangles(slot);
                     // Nearest hair surface first, so only it is blended over the eyes (see MacaronHairDepth.shader).
                     AddHairLayer(w, slot, tris, src, "Hair Sheer Depth", m => MakeDepth(depthShader, m, qDepth));
-                    foreach (int level in Levels(s))
+                    foreach (int level in levels)
                     {
                         float opacity = LevelOpacity(s, level);
                         bool occOff = s.areaOcclusionOff;
@@ -762,42 +763,106 @@ namespace Macaron.Hair
         //------------------------------------------------------------------------------------------
         // Mask (eye / brow area)
 
-        static void AddMask(MacaronSheerHair s, Work face, List<FaceSelection> selection, List<int> receivers, int queue, HairBuildResult result)
+        /// <summary>Returns the sheer levels the mask can write.</summary>
+        static int[] AddMask(MacaronSheerHair s, Work face, List<FaceSelection> selection, List<int> receivers, int queue, HairBuildResult result)
         {
             var mesh = face.mesh;
             var onReceivers = new List<int>();
             var elsewhere = new List<int>();
             var used = new HashSet<int>();
+            var fading = s.followFade ? FadingAreas(s, face, selection) : null;
+            var faded = new List<(int slot, List<int> triangles)>();
             int cull = 2;
             foreach (var sel in selection)
             {
+                HashSet<int> own = null;
+                if (fading != null && fading.TryGetValue(sel.subMesh, out own)) faded.Add((sel.subMesh, new List<int>(own.Count * 3)));
                 var tris = mesh.GetTriangles(sel.subMesh);
                 int count = tris.Length / 3;
                 var target = receivers.Contains(sel.subMesh) ? onReceivers : elsewhere;
                 foreach (int t in sel.triangles)
                 {
                     if (t < 0 || t >= count) continue;
+                    if (own != null && own.Contains(t))
+                    {
+                        var list = faded[faded.Count - 1].triangles;
+                        for (int k = 0; k < 3; k++) { list.Add(tris[t * 3 + k]); used.Add(tris[t * 3 + k]); }
+                        continue;
+                    }
                     for (int k = 0; k < 3; k++) { target.Add(tris[t * 3 + k]); used.Add(tris[t * 3 + k]); }
                 }
                 var src = face.materials[sel.subMesh];
                 if (src != null && src.HasProperty("_Cull") && src.GetInt("_Cull") == 0) cull = 0;
             }
-            if (used.Count == 0) return;
+            var levels = Levels(s);
+            if (used.Count == 0) return levels;
 
             if (s.angleFade) WriteForward(s, mesh, used, result);
 
             var shader = ShaderOrFail(MaskShaderName);
             // On receivers the face already wrote M|F: add S + level. Elsewhere (eye materials) also clear F, so a
             // stale bit from whatever was drawn there before cannot let the fake shadow onto the eyes.
-            foreach (int level in Levels(s))
+            foreach (int level in levels)
             {
                 if (onReceivers.Count > 0) AddSubMesh(face, onReceivers.ToArray(), MakeMask(s, shader, level, BitMarker | BitSee | LevelMask, cull, queue, result));
                 if (elsewhere.Count > 0) AddSubMesh(face, elsewhere.ToArray(), MakeMask(s, shader, level, BitMarker | BitSee | LevelMask | BitFace, cull, queue, result));
             }
+            if (faded.Count == 0) return levels;
+            foreach (var (slot, triangles) in faded)
+            {
+                if (triangles.Count == 0) continue;
+                foreach (int level in AllLevels)
+                {
+                    int write = BitMarker | BitSee | LevelMask | (receivers.Contains(slot) ? 0 : BitFace);
+                    var mask = MakeMask(s, shader, level, write, cull, queue, result);
+                    CopyAlphaToMask(face.materials[slot], mask);
+                    AddSubMesh(face, triangles.ToArray(), mask);
+                }
+            }
+            return AllLevels;
         }
 
-        /// <summary>Sheer levels: 1..3 with the side fade (3 = front), only 3 without.</summary>
-        public static int[] Levels(MacaronSheerHair s) { return s.angleFade ? new[] { 1, 2, 3 } : new[] { 3 }; }
+        /// <summary>Per slot, the selected triangles over which the material's own transparency limits the sheer bangs.</summary>
+        static Dictionary<int, HashSet<int>> FadingAreas(MacaronSheerHair s, Work face, List<FaceSelection> selection)
+        {
+            if (!selection.Any(sel => HairFade.KindOf(face.materials[sel.subMesh]) != HairFade.Kind.None)) return null;
+            var picked = new Dictionary<int, HashSet<int>>();
+            foreach (var sel in selection)
+            {
+                int count = (int)(face.mesh.GetIndexCount(sel.subMesh) / 3);
+                if (!picked.TryGetValue(sel.subMesh, out var set)) picked.Add(sel.subMesh, set = new HashSet<int>());
+                foreach (int t in sel.triangles) if (t >= 0 && t < count) set.Add(t);
+            }
+            var forward = MeshForward(s);
+            var areas = new Dictionary<int, HashSet<int>>();
+            foreach (int slot in picked.Keys)
+            {
+                if (picked[slot].Count == 0 || HairFade.KindOf(face.materials[slot]) == HairFade.Kind.None) continue;
+                var own = HairFade.FadingTriangles(face.mesh, face.materials, face.originalSubMeshes, picked, slot, forward);
+                if (own.Count > 0) areas.Add(slot, own);
+            }
+            return areas;
+        }
+
+        static void CopyAlphaToMask(Material source, Material mask)
+        {
+            if (source.HasProperty("_MainTex"))
+            {
+                mask.SetTexture("_MainTex", source.GetTexture("_MainTex"));
+                mask.SetTextureScale("_MainTex", source.GetTextureScale("_MainTex"));
+                mask.SetTextureOffset("_MainTex", source.GetTextureOffset("_MainTex"));
+            }
+            if (source.HasProperty("_Color")) mask.SetColor("_Color", source.GetColor("_Color"));
+            CopyAlphaMask(source, mask);
+            mask.SetFloat("_MHCutoff", source.HasProperty("_Cutoff") ? source.GetFloat("_Cutoff") : 0.5f);
+            mask.SetFloat("_MHCutout", HairFade.KindOf(source) == HairFade.Kind.Cutout ? 1f : 0f);
+            mask.EnableKeyword("_MH_ALPHA_ON");
+        }
+
+        static readonly int[] AllLevels = { 1, 2, 3 };
+
+        /// <summary>Sheer levels: 1..3 with the side fade (3 = front), only 3 without. A fading material needs all of them.</summary>
+        public static int[] Levels(MacaronSheerHair s) { return s.angleFade ? AllLevels : new[] { 3 }; }
 
         static float LevelOpacity(MacaronSheerHair s, int level)
         {
@@ -817,13 +882,17 @@ namespace Macaron.Hair
             return m;
         }
 
+        static Vector3 MeshForward(MacaronSheerHair s)
+        {
+            var forward = s.face.transform.InverseTransformDirection(FindAvatarRoot(s.transform).forward).normalized;
+            return forward.sqrMagnitude < 0.5f ? Vector3.forward : forward;
+        }
+
         // TEXCOORD7.xyz = the avatar's forward direction in each selected vertex's tangent frame. The mask shader
         // rebuilds it from the skinned normal / tangent, so the fade follows the head.
         static void WriteForward(MacaronSheerHair s, Mesh mesh, HashSet<int> vertices, HairBuildResult result)
         {
-            var root = FindAvatarRoot(s.transform);
-            var forward = s.face.transform.InverseTransformDirection(root.forward).normalized;
-            if (forward.sqrMagnitude < 0.5f) forward = Vector3.forward;
+            var forward = MeshForward(s);
             if (!mesh.HasVertexAttribute(VertexAttribute.Normal)) mesh.RecalculateNormals();
             if (!mesh.HasVertexAttribute(VertexAttribute.Tangent)) mesh.RecalculateTangents();
             var normals = mesh.normals;
