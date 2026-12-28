@@ -2884,7 +2884,7 @@ namespace lilMCR.BodyStudio
                 if (targetTf == null || EditorUtility.IsPersistent(targetTf) || !targetTf.IsChildOf(avatarRootTf))
                     return;
                 if (!rawPreWorld.TryGetValue(targetTf, out Matrix4x4 preT)
-                    || !propWorldNoFloor.TryGetValue(targetTf, out Matrix4x4 liveT))
+                    || !propWorldNoFloor.ContainsKey(targetTf))
                     return;
 
                 var sources = new List<SourceEntry>(2);
@@ -3113,7 +3113,6 @@ namespace lilMCR.BodyStudio
                             targetPosPreWorld,
                             srcAvgPreWorld,
                             parentTf != null,
-                            in preParent,
                             in preParentInv,
                             targetTf.rotation,
                             solveLocal,
@@ -3245,7 +3244,6 @@ namespace lilMCR.BodyStudio
             Vector3 targetPreWorld,
             Vector3 srcAvgPreWorld,
             bool hasParent,
-            in Matrix4x4 preParent,
             in Matrix4x4 preParentInv,
             Quaternion targetRot,
             bool solveLocal,

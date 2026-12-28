@@ -90,7 +90,7 @@ namespace lilMCR.BodyStudio
             BodyStudioToggleBaker.DropJointMoves(active);
             BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
             state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
-            BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null, state.PreMaBoneMap);
+            BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, state.PreMaBoneMap);
             if (state.PreMaBoneMap.Count > 0)
             {
                 state.RemovedOutfitBones = BodyStudioBoneResolver.CollectRemovedOutfitBones(ctx.AvatarRootObject, preMap);
@@ -164,7 +164,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioBonePass.LogLegDiag("Pass2-AfterFloor", diagAnim, state.BoneResult.BoneMap);
 #endif
                 List<ClothFitBlendShapeResult> clothShapes = BodyStudioClothFitPass.Execute(ctx, state.ActiveStudio, state.BoneResult);
-                BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, state.BoneResult, clothShapes);
+                BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, clothShapes);
                 sw.Stop();
                 BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 2, sw.Elapsed.TotalMilliseconds);
             }

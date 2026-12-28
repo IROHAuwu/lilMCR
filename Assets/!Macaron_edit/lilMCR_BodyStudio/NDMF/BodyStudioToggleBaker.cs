@@ -42,15 +42,9 @@ namespace lilMCR.BodyStudio
             public BodyFineParams Fine;
         }
 
-        public static void PrepareToggleTargets(BuildContext ctx, MacaronBodyStudio studio, BodyBonePassResult boneResult)
-        {
-            PrepareToggleTargets(ctx, studio, boneResult, null);
-        }
-
         internal static void PrepareToggleTargets(
             BuildContext ctx,
             MacaronBodyStudio studio,
-            BodyBonePassResult boneResult,
             IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             if (ctx == null || ctx.AvatarRootObject == null) return;
@@ -87,7 +81,7 @@ namespace lilMCR.BodyStudio
             MacaronLightAdjuster.PlaceInRootMenu(avatarRoot, studio.gameObject);
 
             // Build in-memory FX controller (zero disk .asset files)
-            AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, boneResult, specs, isBinary, state, preMaBoneMap);
+            AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, specs, isBinary, state, preMaBoneMap);
             if (controller == null) return;
 
             Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
@@ -151,7 +145,6 @@ namespace lilMCR.BodyStudio
         public static void BakeToggleFX(
             BuildContext ctx,
             MacaronBodyStudio studio,
-            BodyBonePassResult boneResult,
             IReadOnlyList<ClothFitBlendShapeResult> clothShapes)
         {
             if (ctx == null || ctx.AvatarRootObject == null || studio == null || studio.toggle == null || !studio.toggle.enabled)
@@ -309,13 +302,12 @@ namespace lilMCR.BodyStudio
             BuildContext ctx,
             GameObject avatarRoot,
             MacaronBodyStudio studio,
-            BodyBonePassResult boneResult,
             List<StateSpec> specs,
             bool isBinary,
             ToggleBakeState bakeState,
             IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
-            BodyBoneMap map = boneResult?.BoneMap ?? BodyStudioBoneResolver.Resolve(avatarRoot);
+            BodyBoneMap map = BodyStudioBoneResolver.Resolve(avatarRoot);
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
             Type tScaleAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarScaleAdjuster");
 
