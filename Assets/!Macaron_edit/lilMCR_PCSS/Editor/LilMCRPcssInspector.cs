@@ -57,16 +57,6 @@ namespace lilToon
         protected override string FallbackShaderFamily => LilMCRPcssGenerator.SourceShaderName;
         protected override bool CanCacheMissingShaders => LilMCRPcssGenerator.CanCacheMissingPcssShaders;
 
-        /// <summary>Points every lilToon shader slot to its cached PCSS variant (with single-slot Macaron fallback).</summary>
-        [System.Obsolete("PCSS shaders are resolved directly by MacaronInspector.ReplaceToCustomShaders via family cache.")]
-        public static void RemapToPcss()
-        {
-            ApplyFamilyToShaderManager(
-                LilMCRPcssGenerator.PcssShaderName,
-                LilMCRPcssGenerator.SourceShaderName,
-                LilMCRPcssGenerator.CanCacheMissingPcssShaders);
-        }
-
         //------------------------------------------------------------------------------------------
 
         private static readonly Dictionary<string, string> Labels = new Dictionary<string, string>
