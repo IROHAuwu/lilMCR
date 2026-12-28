@@ -177,7 +177,6 @@ namespace lilMCR.BodyStudio
                     if (hasOblique)
                     {
                         obliqueRotations[t.Bone] = targetObliqueRot;
-                        result.ObliqueScaleRotations[t.Bone] = targetObliqueRot;
                     }
 
                     Transform scaleProxy = FindDirectScaleProxy(t.Bone);
@@ -277,7 +276,6 @@ namespace lilMCR.BodyStudio
                                     {
                                         Quaternion dupObRot = Quaternion.Inverse(dup.rotation) * isoWorldRot;
                                         obliqueRotations[dup] = dupObRot;
-                                        result.ObliqueScaleRotations[dup] = dupObRot;
                                     }
                                     if (skeletonSet != null) skeletonSet.Add(dup);
 
@@ -369,7 +367,6 @@ namespace lilMCR.BodyStudio
             else
             {
                 result.FloorDeltaY = effectiveDeltaY;
-                result.DeformedFootY = avatarRoot.transform.position.y + effectiveDeltaY;
                 Transform pivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
                 if (pivot != null && effectiveDeltaY != 0f)
                 {
@@ -543,7 +540,6 @@ namespace lilMCR.BodyStudio
                 else
                 {
                     result.FloorDeltaY = defDeltaY;
-                    result.DeformedFootY = avatarRoot.transform.position.y + defDeltaY;
                 }
 
                 Component vrcDesc = FindVrcAvatarDescriptor(avatarRoot);
@@ -570,7 +566,6 @@ namespace lilMCR.BodyStudio
             {
                 float customYAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, customPostWorld);
                 result.FloorDeltaY = customYAfter - yBefore;
-                result.DeformedFootY = customYAfter;
             }
 
             return result;
@@ -1677,7 +1672,6 @@ namespace lilMCR.BodyStudio
                     : active.transform.position;
             }
             target.y = root.position.y + (target.y + bodyDeltaY - root.position.y) / hipsScale;
-            result.DeformedFootY = target.y;
             result.FloorDeltaY = target.y - root.position.y;
             result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > BodyStudioBoneResolver.FloorShiftEpsilon;
 

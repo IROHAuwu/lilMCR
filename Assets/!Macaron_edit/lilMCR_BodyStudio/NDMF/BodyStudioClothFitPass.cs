@@ -497,8 +497,6 @@ namespace lilMCR.BodyStudio
                     exportAsBlendShape,
                     blendShapeName,
                     presetIndex,
-                    movedCount,
-                    item.UsedFallback,
                     clonedMeshCache,
                     boundsCache,
                     results);
@@ -1416,8 +1414,6 @@ namespace lilMCR.BodyStudio
             bool exportAsBlendShape,
             string blendShapeName,
             int presetIndex,
-            int movedCount,
-            bool usedFallback,
             Dictionary<Renderer, Mesh> clonedMeshCache,
             Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache,
             List<ClothFitBlendShapeResult> results)
@@ -1480,8 +1476,6 @@ namespace lilMCR.BodyStudio
                     TargetRenderer = smr,
                     BlendShapeName = finalShapeName,
                     PresetIndex = presetIndex,
-                    ModifiedVertexCount = movedCount,
-                    UsedFallback = usedFallback,
                 });
             }
         }
