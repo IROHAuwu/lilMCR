@@ -173,7 +173,7 @@ namespace liltoon_MCR
         {
             if (oldTriangles == null || oldTriangles.Count == 0 || OldToNewTriangles == null || NewSlotTriCount <= 0)
                 return Array.Empty<int>();
-            var remapped = new SortedSet<int>();
+            var remapped = new List<int>(oldTriangles.Count);
             for (int k = 0; k < oldTriangles.Count; k++)
             {
                 int oldT = oldTriangles[k];
@@ -186,10 +186,7 @@ namespace liltoon_MCR
                     if ((uint)nt < (uint)NewSlotTriCount) remapped.Add(nt);
                 }
             }
-            if (remapped.Count == 0) return Array.Empty<int>();
-            var result = new int[remapped.Count];
-            remapped.CopyTo(result);
-            return result;
+            return SortedUnique(remapped);
         }
 
         /// <summary>
@@ -205,7 +202,7 @@ namespace liltoon_MCR
             int createdTriCount = (int)(CreatedMesh.GetIndexCount(0) / 3);
             if (createdTriCount <= 0) return Array.Empty<int>();
 
-            var remapped = new SortedSet<int>();
+            var remapped = new List<int>(oldTriangles.Count);
             for (int k = 0; k < oldTriangles.Count; k++)
             {
                 int oldT = oldTriangles[k];
@@ -213,10 +210,7 @@ namespace liltoon_MCR
                 int ct = OldToCreatedTriangles[oldT];
                 if ((uint)ct < (uint)createdTriCount) remapped.Add(ct);
             }
-            if (remapped.Count == 0) return Array.Empty<int>();
-            var result = new int[remapped.Count];
-            remapped.CopyTo(result);
-            return result;
+            return SortedUnique(remapped);
         }
 
         /// <summary>
@@ -312,7 +306,7 @@ namespace liltoon_MCR
                     _prevTrisPerSubmesh[subMesh] = prevTris;
                 }
                 int prevTriCount = prevTris != null ? prevTris.Length / 3 : 0;
-                var remapped = new SortedSet<int>();
+                var remapped = new List<int>(oldTriangles.Count);
                 for (int k = 0; k < oldTriangles.Count; k++)
                 {
                     int oldT = oldTriangles[k];
@@ -323,10 +317,7 @@ namespace liltoon_MCR
                         for (int m = 0; m < matches.Count; m++) remapped.Add(matches[m]);
                     }
                 }
-                if (remapped.Count == 0) return Array.Empty<int>();
-                var result = new int[remapped.Count];
-                remapped.CopyTo(result);
-                return result;
+                return SortedUnique(remapped);
             }
 
             return FilterValidSorted(oldTriangles, newSubMeshTriCount);
@@ -386,16 +377,28 @@ namespace liltoon_MCR
 
         private static int[] FilterValidSorted(IReadOnlyList<int> indices, int triCount)
         {
-            var set = new SortedSet<int>();
+            var valid = new List<int>(indices.Count);
             for (int k = 0; k < indices.Count; k++)
             {
                 int t = indices[k];
-                if ((uint)t < (uint)triCount) set.Add(t);
+                if ((uint)t < (uint)triCount) valid.Add(t);
             }
-            if (set.Count == 0) return Array.Empty<int>();
-            var arr = new int[set.Count];
-            set.CopyTo(arr);
-            return arr;
+            return SortedUnique(valid);
+        }
+
+        // Selections are nearly always ascending already, and the edits keep that order, so the sort is rarely needed.
+        private static int[] SortedUnique(List<int> values)
+        {
+            if (values.Count == 0) return Array.Empty<int>();
+            bool ascending = true;
+            for (int i = 1; i < values.Count && ascending; i++) ascending = values[i - 1] < values[i];
+            if (ascending) return values.ToArray();
+            values.Sort();
+            int count = 1;
+            for (int i = 1; i < values.Count; i++)
+                if (values[i] != values[count - 1]) values[count++] = values[i];
+            values.RemoveRange(count, values.Count - count);
+            return values.ToArray();
         }
     }
 
