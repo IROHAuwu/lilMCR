@@ -1595,16 +1595,21 @@ namespace lilMCR.BodyStudio
                         int c = counts[v];
                         int cursor = offsets[v];
                         Vector3 p = restPos[v];
-                        Vector3 wp = Vector3.zero;
+                        float x = 0f, y = 0f, z = 0f;
                         float wSum = 0f;
 
                         for (int k = 0; k < c; k++)
                         {
                             BoneWeight1 bw = weights[cursor + k];
-                            if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)boneCount) continue;
-                            wp += skinMats[bw.boneIndex].MultiplyPoint3x4(p) * bw.weight;
-                            wSum += bw.weight;
+                            float weight = bw.weight;
+                            if (weight <= 0f || (uint)bw.boneIndex >= (uint)boneCount) continue;
+                            ref readonly Matrix4x4 m = ref skinMats[bw.boneIndex];
+                            x = (float)(x + (float)((float)(m.m00 * p.x + m.m01 * p.y + m.m02 * p.z + m.m03) * weight));
+                            y = (float)(y + (float)((float)(m.m10 * p.x + m.m11 * p.y + m.m12 * p.z + m.m13) * weight));
+                            z = (float)(z + (float)((float)(m.m20 * p.x + m.m21 * p.y + m.m22 * p.z + m.m23) * weight));
+                            wSum += weight;
                         }
+                        var wp = new Vector3(x, y, z);
 
                         outPos[v] = wSum >= 1e-4f
                             ? (Mathf.Abs(wSum - 1f) > 1e-4f ? wp * (1f / wSum) : wp)
@@ -1758,6 +1763,7 @@ namespace lilMCR.BodyStudio
         private static readonly List<float> weldDistances = new List<float>(512);
         private static int[] weldStamp = Array.Empty<int>(), weldIds = Array.Empty<int>();
         private static int weldGeneration;
+        private static float[] planeDistances = Array.Empty<float>();
         private static Matrix4x4[] skinMats = Array.Empty<Matrix4x4>();
 
         private static BodyCircumferenceSlice SliceBodyMeshes(
@@ -1831,20 +1837,23 @@ namespace lilMCR.BodyStudio
                     return w;
                 }
 
+                // About six triangles share a vertex: its distance to the plane is computed once. ActiveVertices has every corner.
+                float[] distances = planeDistances;
+                if (distances.Length < vc) distances = planeDistances = new float[vc];
+                int[] active = pm.ActiveVertices;
+                for (int i = 0; i < active.Length; i++)
+                    distances[active[i]] = Vector3.Dot(worldPos[active[i]] - planeOrigin, planeNormal);
+
                 for (int t = 0; t + 2 < tris.Length; t += 3)
                 {
                     int ia = tris[t];
                     int ib = tris[t + 1];
                     int ic = tris[t + 2];
 
-                    Vector3 pa = worldPos[ia];
-                    Vector3 pb = worldPos[ib];
-                    Vector3 pc = worldPos[ic];
-
                     // Quick float sign check before welding non-intersecting triangles.
-                    float rawDa = Vector3.Dot(pa - planeOrigin, planeNormal);
-                    float rawDb = Vector3.Dot(pb - planeOrigin, planeNormal);
-                    float rawDc = Vector3.Dot(pc - planeOrigin, planeNormal);
+                    float rawDa = distances[ia];
+                    float rawDb = distances[ib];
+                    float rawDc = distances[ic];
                     if ((rawDa > 1e-6f && rawDb > 1e-6f && rawDc > 1e-6f)
                         || (rawDa < -1e-6f && rawDb < -1e-6f && rawDc < -1e-6f))
                     {
@@ -1878,7 +1887,8 @@ namespace lilMCR.BodyStudio
 
                     Vector2 p0 = edgePoints2D[e0];
                     Vector2 p1 = edgePoints2D[e1];
-                    Vector3 triNrm = Vector3.Cross(pb - pa, pc - pa);
+                    Vector3 pa = worldPos[ia];
+                    Vector3 triNrm = Vector3.Cross(worldPos[ib] - pa, worldPos[ic] - pa);
                     Vector3 segWorld = axisU * (p1.x - p0.x) + axisV * (p1.y - p0.y);
                     // Orient segment counter-clockwise around interior when viewed down -planeNormal.
                     if (Vector3.Dot(Vector3.Cross(planeNormal, segWorld), triNrm) < 0f)
