@@ -139,8 +139,6 @@ namespace liltoon_MCR
 
         public sealed class PreAaoSnapshot
         {
-            public readonly Dictionary<string, AnimatorControllerParameterType> AnimatorTypes =
-                new Dictionary<string, AnimatorControllerParameterType>(StringComparer.Ordinal);
             public readonly Dictionary<string, ParamObservation> Observations =
                 new Dictionary<string, ParamObservation>(StringComparer.Ordinal);
         }
@@ -819,7 +817,7 @@ namespace liltoon_MCR
             }
             if(valueTypes.Count == 0) return snapshot;
 
-            ScanPlayableLayers(descriptor, valueTypes, snapshot.Observations, snapshot.AnimatorTypes, null, null, null);
+            ScanPlayableLayers(descriptor, valueTypes, snapshot.Observations, null);
             return snapshot;
         }
 
@@ -862,7 +860,7 @@ namespace liltoon_MCR
             // Scan all 8 Playable Layers (with AAO-aware handling + AnimatorOverrideController overrides)
             if(descriptor != null)
             {
-                ScanPlayableLayers(descriptor, valueTypes, observations, null, preAaoSnapshot, null, null);
+                ScanPlayableLayers(descriptor, valueTypes, observations, preAaoSnapshot);
             }
 
             // Editor Estimate: scan unmerged MA & MenuStudio components via Reflection (with remappings)
@@ -1124,10 +1122,7 @@ namespace liltoon_MCR
             VRCAvatarDescriptor descriptor,
             Dictionary<string, VRCExpressionParameters.ValueType> valueTypes,
             Dictionary<string, ParamObservation> observations,
-            Dictionary<string, AnimatorControllerParameterType> outAnimatorTypes,
-            PreAaoSnapshot preAaoSnapshot,
-            GameObject remapContext,
-            Func<GameObject, string, bool, string> remap)
+            PreAaoSnapshot preAaoSnapshot)
         {
             var seenClips = new HashSet<AnimationClip>();
             bool hasCandidateFloat = false;
@@ -1136,26 +1131,23 @@ namespace liltoon_MCR
                 if(vt == VRCExpressionParameters.ValueType.Float) { hasCandidateFloat = true; break; }
             }
 
-            ScanLayerArray(descriptor.baseAnimationLayers, valueTypes, observations, outAnimatorTypes, preAaoSnapshot, seenClips, hasCandidateFloat, remapContext, remap);
-            ScanLayerArray(descriptor.specialAnimationLayers, valueTypes, observations, outAnimatorTypes, preAaoSnapshot, seenClips, hasCandidateFloat, remapContext, remap);
+            ScanLayerArray(descriptor.baseAnimationLayers, valueTypes, observations, preAaoSnapshot, seenClips, hasCandidateFloat);
+            ScanLayerArray(descriptor.specialAnimationLayers, valueTypes, observations, preAaoSnapshot, seenClips, hasCandidateFloat);
         }
 
         private static void ScanLayerArray(
             VRCAvatarDescriptor.CustomAnimLayer[] layers,
             Dictionary<string, VRCExpressionParameters.ValueType> valueTypes,
             Dictionary<string, ParamObservation> observations,
-            Dictionary<string, AnimatorControllerParameterType> outAnimatorTypes,
             PreAaoSnapshot preAaoSnapshot,
             HashSet<AnimationClip> seenClips,
-            bool scanClipCurves,
-            GameObject remapContext,
-            Func<GameObject, string, bool, string> remap)
+            bool scanClipCurves)
         {
             if(layers == null) return;
             for(int i = 0; i < layers.Length; i++)
             {
                 if(layers[i].isDefault || layers[i].animatorController == null) continue;
-                ScanRuntimeController(layers[i].animatorController, valueTypes, observations, outAnimatorTypes, preAaoSnapshot, seenClips, scanClipCurves, remapContext, remap);
+                ScanRuntimeController(layers[i].animatorController, valueTypes, observations, preAaoSnapshot, seenClips, scanClipCurves, null, null);
             }
         }
 
@@ -1185,7 +1177,6 @@ namespace liltoon_MCR
             RuntimeAnimatorController runtime,
             Dictionary<string, VRCExpressionParameters.ValueType> valueTypes,
             Dictionary<string, ParamObservation> observations,
-            Dictionary<string, AnimatorControllerParameterType> outAnimatorTypes,
             PreAaoSnapshot preAaoSnapshot,
             HashSet<AnimationClip> seenClips,
             bool scanClipCurves,
@@ -1206,7 +1197,6 @@ namespace liltoon_MCR
                     if(ap == null || string.IsNullOrEmpty(ap.name)) continue;
                     string pName = remap != null ? remap(remapContext, ap.name, false) : ap.name;
                     localAnimTypes[pName] = ap.type;
-                    if(outAnimatorTypes != null) outAnimatorTypes[pName] = ap.type;
 
                     VRCExpressionParameters.ValueType vt;
                     if(!valueTypes.TryGetValue(pName, out vt)) continue;
@@ -1293,7 +1283,7 @@ namespace liltoon_MCR
                     ScanStateParameters(state, valueTypes, observations, clipOverrides, remapContext, remap);
                     if(state.motion != null)
                     {
-                        ScanMotion(state.motion, localAnimTypes, valueTypes, observations, preAaoSnapshot, clipOverrides, visitedTrees, seenClips, scanClipCurves, remapContext, remap);
+                        ScanMotion(state.motion, valueTypes, observations, preAaoSnapshot, clipOverrides, visitedTrees, seenClips, scanClipCurves, remapContext, remap);
                     }
                 }
             }
@@ -1520,7 +1510,6 @@ namespace liltoon_MCR
 
         private static void ScanMotion(
             Motion motion,
-            Dictionary<string, AnimatorControllerParameterType> localAnimTypes,
             Dictionary<string, VRCExpressionParameters.ValueType> valueTypes,
             Dictionary<string, ParamObservation> observations,
             PreAaoSnapshot preAaoSnapshot,
@@ -1629,7 +1618,7 @@ namespace liltoon_MCR
                 {
                     if(children[i].motion != null)
                     {
-                        ScanMotion(children[i].motion, localAnimTypes, valueTypes, observations, preAaoSnapshot, clipOverrides, visitedTrees, seenClips, scanClipCurves, remapContext, remap);
+                        ScanMotion(children[i].motion, valueTypes, observations, preAaoSnapshot, clipOverrides, visitedTrees, seenClips, scanClipCurves, remapContext, remap);
                     }
                 }
             }
@@ -1897,7 +1886,7 @@ namespace liltoon_MCR
                     var anim = VrcParamApi.ReadMember(c, "animator") as RuntimeAnimatorController;
                     if(anim != null)
                     {
-                        ScanRuntimeController(anim, valueTypes, observations, null, null,
+                        ScanRuntimeController(anim, valueTypes, observations, null,
                         new HashSet<AnimationClip>(), hasCandidateFloat, c.gameObject, remap);
                     }
                 }
@@ -1910,7 +1899,7 @@ namespace liltoon_MCR
                 foreach(Component c in avatarRoot.GetComponentsInChildren(maMotionType, true))
                 {
                     if(c == null || VrcParamApi.IsEditorOnly(c.transform, root)) continue;
-                    ScanMotion(VrcParamApi.ReadMember(c, "BlendTree") as Motion, null, valueTypes, observations, null, null,
+                    ScanMotion(VrcParamApi.ReadMember(c, "BlendTree") as Motion, valueTypes, observations, null, null,
                         new HashSet<BlendTree>(), new HashSet<AnimationClip>(), hasCandidateFloat, c.gameObject, remap);
                 }
             }
