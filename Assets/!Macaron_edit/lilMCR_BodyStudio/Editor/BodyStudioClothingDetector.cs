@@ -2081,14 +2081,16 @@ namespace lilMCR.BodyStudio
             Vector3 bestQ = p;
             Vector3 bestPseudo = Vector3.up;
 
+            BvhNode[] nodes = _nodes;
             int sp = 0;
             stackScratch[sp++] = 0;
+            int near = -1;    // the closer child of the last node, visited right away without the stack
 
-            while (sp > 0)
+            while (near >= 0 || sp > 0)
             {
-                int nIdx = stackScratch[--sp];
-                ref readonly BvhNode node = ref _nodes[nIdx];
-                if (AabbDistSq(p, node.Min, node.Max) >= bestDistSq) continue;
+                ref readonly BvhNode node = ref nodes[near >= 0 ? near : stackScratch[--sp]];
+                if (near < 0 && NodeDistSq(in p, in node) >= bestDistSq) continue;
+                near = -1;
 
                 if (node.IsLeaf)
                 {
@@ -2108,7 +2110,7 @@ namespace lilMCR.BodyStudio
                         if (useRestPos && Vector3.Dot(rest - _restVerts[ia], _restFaceNormals[t]) < 0f) continue;
 
                         Vector3 q = ClosestPointOnTriangle(
-                            p, _verts[ia], _verts[ib], _verts[ic],
+                            in p, in _verts[ia], in _verts[ib], in _verts[ic],
                             out int regionKind, out int regionLocalIdx);
                         if (useUp && Vector3.Dot(p - q, up) <= 0f) continue;
 
@@ -2146,18 +2148,18 @@ namespace lilMCR.BodyStudio
                 {
                     int left = node.LeftOrStart;
                     int right = node.RightOrCount;
-                    float dL = AabbDistSq(p, _nodes[left].Min, _nodes[left].Max);
-                    float dR = AabbDistSq(p, _nodes[right].Min, _nodes[right].Max);
+                    float dL = NodeDistSq(in p, in nodes[left]);
+                    float dR = NodeDistSq(in p, in nodes[right]);
 
                     if (dL < dR)
                     {
                         if (dR < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = right;
-                        if (dL < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = left;
+                        if (dL < bestDistSq) near = left;
                     }
                     else
                     {
                         if (dL < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = left;
-                        if (dR < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = right;
+                        if (dR < bestDistSq) near = right;
                     }
                 }
             }
@@ -2223,7 +2225,7 @@ namespace lilMCR.BodyStudio
                 {
                     int t = _triOrder[k];
                     int ia = _tris[t * 3], ib = _tris[t * 3 + 1], ic = _tris[t * 3 + 2];
-                    Vector3 diff = p - ClosestPointOnTriangle(p, _verts[ia], _verts[ib], _verts[ic], out _, out _);
+                    Vector3 diff = p - ClosestPointOnTriangle(in p, in _verts[ia], in _verts[ib], in _verts[ic], out _, out _);
                     float dSq = diff.sqrMagnitude;
                     if (dSq >= bestDistSq) continue;
                     if (ringMark[vertToWeld[ia]] == ringId || ringMark[vertToWeld[ib]] == ringId || ringMark[vertToWeld[ic]] == ringId)
@@ -2325,25 +2327,34 @@ namespace lilMCR.BodyStudio
             return dx * dx + dy * dy + dz * dz;
         }
 
-        // Ericson Voronoi-region closest point on triangle (a, b, c)
+        private static float NodeDistSq(in Vector3 p, in BvhNode node)
+        {
+            float dx = p.x < node.Min.x ? node.Min.x - p.x : (p.x > node.Max.x ? p.x - node.Max.x : 0f);
+            float dy = p.y < node.Min.y ? node.Min.y - p.y : (p.y > node.Max.y ? p.y - node.Max.y : 0f);
+            float dz = p.z < node.Min.z ? node.Min.z - p.z : (p.z > node.Max.z ? p.z - node.Max.z : 0f);
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        // Ericson Voronoi-region closest point on triangle (a, b, c).
+        // Mono may keep more digits between the steps; the casts round as Vector3 fields would.
         private static Vector3 ClosestPointOnTriangle(
-            Vector3 p, Vector3 a, Vector3 b, Vector3 c,
+            in Vector3 p, in Vector3 a, in Vector3 b, in Vector3 c,
             out int regionKind, out int localIdx)
         {
-            Vector3 ab = b - a;
-            Vector3 ac = c - a;
-            Vector3 ap = p - a;
-            float d1 = Vector3.Dot(ab, ap);
-            float d2 = Vector3.Dot(ac, ap);
+            float abX = (float)(b.x - a.x), abY = (float)(b.y - a.y), abZ = (float)(b.z - a.z);
+            float acX = (float)(c.x - a.x), acY = (float)(c.y - a.y), acZ = (float)(c.z - a.z);
+            float apX = (float)(p.x - a.x), apY = (float)(p.y - a.y), apZ = (float)(p.z - a.z);
+            float d1 = (float)(abX * apX + abY * apY + abZ * apZ);
+            float d2 = (float)(acX * apX + acY * apY + acZ * apZ);
             if (d1 <= 0f && d2 <= 0f)
             {
                 regionKind = 0; localIdx = 0;
                 return a;
             }
 
-            Vector3 bp = p - b;
-            float d3 = Vector3.Dot(ab, bp);
-            float d4 = Vector3.Dot(ac, bp);
+            float bpX = (float)(p.x - b.x), bpY = (float)(p.y - b.y), bpZ = (float)(p.z - b.z);
+            float d3 = (float)(abX * bpX + abY * bpY + abZ * bpZ);
+            float d4 = (float)(acX * bpX + acY * bpY + acZ * bpZ);
             if (d3 >= 0f && d4 <= d3)
             {
                 regionKind = 0; localIdx = 1;
@@ -2356,12 +2367,12 @@ namespace lilMCR.BodyStudio
                 float denomAb = d1 - d3;
                 float v = denomAb > 1e-12f ? d1 / denomAb : 0f;
                 regionKind = 1; localIdx = 0; // edge ab
-                return a + v * ab;
+                return a + v * new Vector3(abX, abY, abZ);
             }
 
-            Vector3 cp = p - c;
-            float d5 = Vector3.Dot(ab, cp);
-            float d6 = Vector3.Dot(ac, cp);
+            float cpX = (float)(p.x - c.x), cpY = (float)(p.y - c.y), cpZ = (float)(p.z - c.z);
+            float d5 = (float)(abX * cpX + abY * cpY + abZ * cpZ);
+            float d6 = (float)(acX * cpX + acY * cpY + acZ * cpZ);
             if (d6 >= 0f && d5 <= d6)
             {
                 regionKind = 0; localIdx = 2;
@@ -2374,7 +2385,7 @@ namespace lilMCR.BodyStudio
                 float denomAc = d2 - d6;
                 float w = denomAc > 1e-12f ? d2 / denomAc : 0f;
                 regionKind = 1; localIdx = 2; // edge ca
-                return a + w * ac;
+                return a + w * new Vector3(acX, acY, acZ);
             }
 
             float va = d3 * d6 - d5 * d4;
@@ -2396,7 +2407,7 @@ namespace lilMCR.BodyStudio
             float bv = vb * denom;
             float bw = vc * denom;
             regionKind = 2; localIdx = 0;
-            return a + ab * bv + ac * bw;
+            return a + new Vector3(abX, abY, abZ) * bv + new Vector3(acX, acY, acZ) * bw;
         }
     }
 
