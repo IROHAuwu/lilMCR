@@ -470,6 +470,12 @@ namespace lilMCR.FaceFix
             c.eyeThreshold = Mathf.Max(1e-4f * c.localUnitsPerMeter, 0.02f * c.maxBlinkMag);
             c.mouthThreshold = Mathf.Max(1e-4f * c.localUnitsPerMeter, 0.02f * c.maxVisemeMag);
 
+            // Most keys move a small part of the face: the checks below visit only the vertices a key moves. Ascending order keeps
+            // every float sum the same as a walk over all vertices.
+            var moved = new int[vCount];
+            int[] lidL = LidVertices(isUpperL, isLowerL), lidR = LidVertices(isUpperR, isLowerR);
+            MouthMaskWeights(c, out float skinMouthW, out float nonSkinMouthW);
+
             c.staticShapes = new ShapeStaticInfo[shapeCount];
             bool hasFtSystem = c.HasAnyFtSystem;
             for (int i = 0; i < shapeCount; i++)
@@ -478,6 +484,7 @@ namespace lilMCR.FaceFix
                 int fc = mesh.GetBlendShapeFrameCount(i);
                 float lastFrameW = fc > 0 ? mesh.GetBlendShapeFrameWeight(i, fc - 1) : 100f;
                 ReadLastFrameDelta(mesh, i, deltaV);
+                int movedCount = CollectMoved(deltaV, moved);
                 FtStandardRole role = ftRoles != null && i < ftRoles.Length ? ftRoles[i] : FtStandardRole.None;
                 VrcMmdRole vmRole = vrcMmdRoles != null && i < vrcMmdRoles.Length ? vrcMmdRoles[i] : VrcMmdRole.None;
                 bool isStandardFt = hasFtSystem && role != FtStandardRole.None;
@@ -502,8 +509,8 @@ namespace lilMCR.FaceFix
                     || (role == FtStandardRole.MouthClosureCorrectiveFt && c.hasJawOpenFt)))
                     || isEyeLookNonClosure || isMmdNonClosureEffect;
 
-                ComputeEyeSocketStats(deltaV, c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio);
-                ComputeMouthRegionStats(deltaV, c, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth);
+                ComputeEyeSocketStats(deltaV, moved, movedCount, c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio);
+                ComputeMouthRegionStats(deltaV, moved, movedCount, skinMouthW, nonSkinMouthW, c, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth);
 
                 var st = new ShapeStaticInfo
                 {
@@ -517,16 +524,16 @@ namespace lilMCR.FaceFix
                     isMmdStandardShape = c.hasMmdStandardShapes && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
                     isMmdWorldConflict = c.hasMmdStandardShapes
                         && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
-                    isHideOrRetract = !isAnchorOrViseme && ClassifyHideOrRetract(c.restVerts, deltaV, c),
-                    isRigidWholeEye = !isAnchorOrViseme && ClassifyRigidWholeEye(c.restVerts, deltaV, c),
+                    isHideOrRetract = !isAnchorOrViseme && ClassifyHideOrRetract(c.restVerts, deltaV, moved, movedCount, c),
+                    isRigidWholeEye = !isAnchorOrViseme && ClassifyRigidWholeEye(c.restVerts, deltaV, moved, movedCount, c),
                     isRigidWholeMouth = !isAnchorOrViseme && isRigidWholeMouth,
                     managedByTriturbo = c.triturboManagedModifiers.Contains(name),
                     hasAnimActive = animActive.Contains(name),
                     animHeldWeight = animHeld.TryGetValue(name, out float held) ? held : float.NaN,
-                    eyeUnitPeak = MaxMaskedMag(deltaV, c.eyelidMask),
+                    eyeUnitPeak = MaxMaskedMag(deltaV, moved, movedCount, c.eyelidMask),
                     coreEyeUnitPeak = coreEyeUnitPeak,
                     eyeSocketEnergyRatio = eyeSocketEnergyRatio,
-                    mouthUnitPeak = MaxMaskedMag(deltaV, c.mouthMask),
+                    mouthUnitPeak = MaxMaskedMag(deltaV, moved, movedCount, c.mouthMask),
                     coreSkinMouthUnitPeak = coreSkinMouthUnitPeak,
                     mouthMaskEnergyRatio = mouthMaskEnergyRatio,
                     lastFrameWeight = lastFrameW,
@@ -534,11 +541,11 @@ namespace lilMCR.FaceFix
 
                 if (c.blinkAnchorIndex >= 0)
                 {
-                    ClassifyEyeTarget(c.restVerts, blinkDelta, deltaV, c, isUpperL, isLowerL, restGapL, isUpperR, isLowerR, restGapR, blinkE2L, blinkE2R, st);
+                    ClassifyEyeTarget(c.restVerts, blinkDelta, deltaV, moved, movedCount, c, lidL, isUpperL, restGapL, lidR, isUpperR, restGapR, blinkE2L, blinkE2R, st);
                 }
                 if (c.maxVisemeMag > 0f)
                 {
-                    ClassifyMouthTarget(deltaV, c, st);
+                    ClassifyMouthTarget(deltaV, moved, movedCount, c, st);
                 }
 
                 c.staticShapes[i] = st;
@@ -1560,13 +1567,13 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static bool ClassifyHideOrRetract(Vector3[] restVerts, Vector3[] deltaV, FaceFixMeshCache c)
+        static bool ClassifyHideOrRetract(Vector3[] restVerts, Vector3[] deltaV, int[] moved, int movedLength, FaceFixMeshCache c)
         {
             float moveThresh = 5e-4f * c.localUnitsPerMeter;
             float maxMag = 0f;
-            for (int i = 0; i < deltaV.Length; i++)
+            for (int k = 0; k < movedLength; k++)
             {
-                float m = deltaV[i].magnitude;
+                float m = deltaV[moved[k]].magnitude;
                 if (m > maxMag) maxMag = m;
             }
             if (maxMag <= moveThresh) return false;
@@ -1581,8 +1588,9 @@ namespace lilMCR.FaceFix
             bool initBounds = false;
             var movedVert = new bool[deltaV.Length];
 
-            for (int i = 0; i < deltaV.Length; i++)
+            for (int k = 0; k < movedLength; k++)
             {
+                int i = moved[k];
                 if (deltaV[i].magnitude <= moveThresh) continue;
                 movedVert[i] = true;
                 movedCount++;
@@ -1714,15 +1722,16 @@ namespace lilMCR.FaceFix
             return false;
         }
 
-        static bool ClassifyRigidWholeEye(Vector3[] restVerts, Vector3[] deltaV, FaceFixMeshCache c)
+        static bool ClassifyRigidWholeEye(Vector3[] restVerts, Vector3[] deltaV, int[] moved, int movedLength, FaceFixMeshCache c)
         {
             if (!c.hasEyeCenters || c.eyeballVertexCount == 0 || c.maxBlinkMag <= 0f) return false;
 
             float eyeMoveThresh = 1e-4f * c.localUnitsPerMeter;
             Vector3 eyeL = Vector3.zero, eyeR = Vector3.zero;
             int cEL = 0, cER = 0;
-            for (int i = 0; i < restVerts.Length; i++)
+            for (int k = 0; k < movedLength; k++)
             {
+                int i = moved[k];
                 if (!c.isEyeball[i]) continue;
                 if (deltaV[i].magnitude <= eyeMoveThresh) continue;
                 bool isLeft = Vector3.SqrMagnitude(restVerts[i] - c.leftEyeCenter) <= Vector3.SqrMagnitude(restVerts[i] - c.rightEyeCenter);
@@ -2256,39 +2265,48 @@ namespace lilMCR.FaceFix
             restGap = (upW > 0f && lowW > 0f) ? Mathf.Max(0f, (upSum / upW) - (lowSum / lowW)) : 0f;
         }
 
+        // The vertices ComputeLidHalves put on the upper or the lower lid, ascending.
+        static int[] LidVertices(bool[] isUpper, bool[] isLower)
+        {
+            var list = new List<int>();
+            for (int i = 0; i < isUpper.Length; i++)
+                if (isUpper[i] || isLower[i]) list.Add(i);
+            return list.ToArray();
+        }
+
         static float ComputeApertureReduction(Vector3[] verts, Vector3[] targetDelta, float[] sideMask, Vector3 headUp,
-            bool[] isUpper, bool[] isLower, float restGap)
+            int[] lid, bool[] isUpper, float restGap)
         {
             if (restGap <= 1e-5f) return 0f;
             float upSum = 0f, upW = 0f, lowSum = 0f, lowW = 0f;
-            for (int i = 0; i < verts.Length; i++)
+            for (int k = 0; k < lid.Length; k++)
             {
+                int i = lid[k];
                 float w = sideMask[i];
-                if (w <= 0.1f) continue;
                 float projUp = Vector3.Dot(verts[i] + targetDelta[i], headUp);
                 if (isUpper[i]) { upSum += projUp * w; upW += w; }
-                else if (isLower[i]) { lowSum += projUp * w; lowW += w; }
+                else { lowSum += projUp * w; lowW += w; }
             }
             if (upW <= 0f || lowW <= 0f) return 0f;
             float nextGap = (upSum / upW) - (lowSum / lowW);
             return Mathf.Clamp01((restGap - nextGap) / restGap);
         }
 
-        static void ClassifyEyeTarget(Vector3[] verts, Vector3[] blinkDelta, Vector3[] targetDelta, FaceFixMeshCache c,
-            bool[] isUpperL, bool[] isLowerL, float restGapL, bool[] isUpperR, bool[] isLowerR, float restGapR,
+        static void ClassifyEyeTarget(Vector3[] verts, Vector3[] blinkDelta, Vector3[] targetDelta, int[] moved, int movedCount, FaceFixMeshCache c,
+            int[] lidL, bool[] isUpperL, float restGapL, int[] lidR, bool[] isUpperR, float restGapR,
             float blinkE2L, float blinkE2R, ShapeStaticInfo info)
         {
-            float dotL = DotMasked(targetDelta, blinkDelta, c.leftEyeMask);
-            float e2L = DotMasked(targetDelta, targetDelta, c.leftEyeMask);
-            float dotR = DotMasked(targetDelta, blinkDelta, c.rightEyeMask);
-            float e2R = DotMasked(targetDelta, targetDelta, c.rightEyeMask);
+            float dotL = DotMasked(targetDelta, blinkDelta, moved, movedCount, c.leftEyeMask);
+            float e2L = DotMasked(targetDelta, targetDelta, moved, movedCount, c.leftEyeMask);
+            float dotR = DotMasked(targetDelta, blinkDelta, moved, movedCount, c.rightEyeMask);
+            float e2R = DotMasked(targetDelta, targetDelta, moved, movedCount, c.rightEyeMask);
 
             info.cosL = (e2L > 1e-12f && blinkE2L > 1e-12f) ? dotL / Mathf.Sqrt(e2L * blinkE2L) : 0f;
             info.rhoL = blinkE2L > 1e-12f ? dotL / blinkE2L : 0f;
             info.cosR = (e2R > 1e-12f && blinkE2R > 1e-12f) ? dotR / Mathf.Sqrt(e2R * blinkE2R) : 0f;
             info.rhoR = blinkE2R > 1e-12f ? dotR / blinkE2R : 0f;
-            info.apertureRedL = ComputeApertureReduction(verts, targetDelta, c.leftEyeMask, c.headUp, isUpperL, isLowerL, restGapL);
-            info.apertureRedR = ComputeApertureReduction(verts, targetDelta, c.rightEyeMask, c.headUp, isUpperR, isLowerR, restGapR);
+            info.apertureRedL = ComputeApertureReduction(verts, targetDelta, c.leftEyeMask, c.headUp, lidL, isUpperL, restGapL);
+            info.apertureRedR = ComputeApertureReduction(verts, targetDelta, c.rightEyeMask, c.headUp, lidR, isUpperR, restGapR);
 
             bool highL = (info.cosL >= 0.72f && info.rhoL >= 0.55f && info.rhoL <= 1.75f) || (info.apertureRedL >= 0.65f && info.cosL >= 0.35f);
             bool highR = (info.cosR >= 0.72f && info.rhoR >= 0.55f && info.rhoR <= 1.75f) || (info.apertureRedR >= 0.65f && info.cosR >= 0.35f);
@@ -2319,7 +2337,7 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static void ClassifyMouthTarget(Vector3[] targetDelta, FaceFixMeshCache c, ShapeStaticInfo info)
+        static void ClassifyMouthTarget(Vector3[] targetDelta, int[] moved, int movedCount, FaceFixMeshCache c, ShapeStaticInfo info)
         {
             if (c.visemeIndices.Contains(info.index))
             {
@@ -2332,12 +2350,12 @@ namespace lilMCR.FaceFix
 
             if (info.isHideOrRetract || info.isRigidWholeMouth || (c.faceSkinComponent >= 0 && info.coreSkinMouthUnitPeak <= c.mouthThreshold)) return;
 
-            float mouthPeak = MaxMaskedMag(targetDelta, c.mouthMask);
+            float mouthPeak = MaxMaskedMag(targetDelta, moved, movedCount, c.mouthMask);
             if (mouthPeak < 0.15f * c.maxVisemeMag) return;
 
-            float mouthE2 = DotMasked(targetDelta, targetDelta, c.mouthMask);
+            float mouthE2 = DotMasked(targetDelta, targetDelta, moved, movedCount, c.mouthMask);
             float totalE2 = 0f;
-            for (int i = 0; i < targetDelta.Length; i++) totalE2 += targetDelta[i].sqrMagnitude;
+            for (int k = 0; k < movedCount; k++) totalE2 += targetDelta[moved[k]].sqrMagnitude;
             float ratio = totalE2 > 1e-12f ? mouthE2 / totalE2 : 0f;
 
             if (ratio >= 0.50f)
@@ -2407,6 +2425,27 @@ namespace lilMCR.FaceFix
             mesh.GetBlendShapeFrameVertices(shapeIndex, fc - 1, dv, dn, dt);
         }
 
+        // Indices of the vertices with a delta, ascending; returns their number.
+        static int CollectMoved(Vector3[] delta, int[] moved)
+        {
+            int count = 0;
+            for (int i = 0; i < delta.Length; i++)
+                if (delta[i].x != 0f || delta[i].y != 0f || delta[i].z != 0f) moved[count++] = i;
+            return count;
+        }
+
+        static float DotMasked(Vector3[] a, Vector3[] b, int[] moved, int movedCount, float[] mask)
+        {
+            float sum = 0f;
+            for (int k = 0; k < movedCount; k++)
+            {
+                int i = moved[k];
+                float m = mask[i];
+                if (m > 0f) sum += m * Vector3.Dot(a[i], b[i]);
+            }
+            return sum;
+        }
+
         static float DotMasked(Vector3[] a, Vector3[] b, float[] mask)
         {
             float sum = 0f;
@@ -2418,11 +2457,12 @@ namespace lilMCR.FaceFix
             return sum;
         }
 
-        static float MaxMaskedMag(Vector3[] a, float[] mask)
+        static float MaxMaskedMag(Vector3[] a, int[] moved, int movedCount, float[] mask)
         {
             float max = 0f;
-            for (int i = 0; i < mask.Length; i++)
+            for (int k = 0; k < movedCount; k++)
             {
+                int i = moved[k];
                 if (mask[i] <= 0.1f) continue;
                 float m = a[i].magnitude;
                 if (m > max) max = m;
@@ -2430,7 +2470,7 @@ namespace lilMCR.FaceFix
             return max;
         }
 
-        static void ComputeEyeSocketStats(Vector3[] deltaV, FaceFixMeshCache c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio)
+        static void ComputeEyeSocketStats(Vector3[] deltaV, int[] moved, int movedCount, FaceFixMeshCache c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio)
         {
             coreEyeUnitPeak = 0f;
             double totalE2 = 0.0;
@@ -2447,8 +2487,9 @@ namespace lilMCR.FaceFix
             bool[] isEyeball = c.isEyeball;
             float[] eyelidMask = c.eyelidMask;
 
-            for (int v = 0; v < c.vertexCount; v++)
+            for (int k = 0; k < movedCount; k++)
             {
+                int v = moved[k];
                 if (isEyeball[v]) continue;
                 float sq = deltaV[v].sqrMagnitude;
                 if (sq <= 0f) continue;
@@ -2470,7 +2511,22 @@ namespace lilMCR.FaceFix
             eyeSocketEnergyRatio = !hasCenters ? 1f : (totalE2 > 1e-12 ? (float)(socketE2 / totalE2) : 0f);
         }
 
-        static void ComputeMouthRegionStats(Vector3[] deltaV, FaceFixMeshCache c,
+        // Weight of the mouth mask (above 0.25) on the face skin and on everything else, the same for every key.
+        static void MouthMaskWeights(FaceFixMeshCache c, out float skinSumW, out float nonSkinSumW)
+        {
+            skinSumW = 0f;
+            nonSkinSumW = 0f;
+            bool hasSkinComp = c.faceSkinComponent >= 0 && c.vertexToWeld != null && c.weldComponentId != null;
+            for (int v = 0; v < c.vertexCount; v++)
+            {
+                float mm = c.mouthMask[v];
+                if (c.isEyeball[v] || mm <= 0.25f) continue;
+                if (!hasSkinComp || c.weldComponentId[c.vertexToWeld[v]] == c.faceSkinComponent) skinSumW += mm;
+                else nonSkinSumW += mm;
+            }
+        }
+
+        static void ComputeMouthRegionStats(Vector3[] deltaV, int[] moved, int movedCount, float skinSumW, float nonSkinSumW, FaceFixMeshCache c,
             out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth)
         {
             coreSkinMouthUnitPeak = 0f;
@@ -2482,11 +2538,11 @@ namespace lilMCR.FaceFix
             double mouthE2 = 0.0;
             float coreSkinMouthMaxSq = 0f;
 
-            float skinSumW = 0f, skinMovedW = 0f;
+            float skinMovedW = 0f;
             double skinSumTot2 = 0.0;
             Vector3 skinSumV = Vector3.zero;
 
-            float nonSkinSumW = 0f, nonSkinMovedW = 0f;
+            float nonSkinMovedW = 0f;
             double nonSkinSumTot2 = 0.0;
             Vector3 nonSkinSumV = Vector3.zero;
 
@@ -2498,8 +2554,9 @@ namespace lilMCR.FaceFix
             int skinComp = c.faceSkinComponent;
             bool hasSkinComp = skinComp >= 0 && v2w != null && weldComp != null;
 
-            for (int v = 0; v < c.vertexCount; v++)
+            for (int k = 0; k < movedCount; k++)
             {
+                int v = moved[k];
                 if (isEyeball[v]) continue;
                 float sq = deltaV[v].sqrMagnitude;
                 if (sq > 0f) totalE2 += sq;
@@ -2515,14 +2572,12 @@ namespace lilMCR.FaceFix
                 {
                     if (isSkin)
                     {
-                        skinSumW += mm;
                         skinSumV += deltaV[v] * mm;
                         skinSumTot2 += mm * sq;
                         if (sq > moveMinSq) skinMovedW += mm;
                     }
                     else
                     {
-                        nonSkinSumW += mm;
                         nonSkinSumV += deltaV[v] * mm;
                         nonSkinSumTot2 += mm * sq;
                         if (sq > moveMinSq) nonSkinMovedW += mm;
