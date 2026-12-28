@@ -352,12 +352,12 @@ namespace lilMCR.SoftPhysics
             if (!any) return null;
 
             int[] same = Same(skin.world), piece = Pieces(source, same);
-            var greatest = new Dictionary<int, float>();
+            var greatest = new float[count];    // by the number of the piece
             for (int v = 0; v < count; v++)
             {
                 float sum = 0f;
                 for (int i = 0; i < n; i++) sum += before[v * n + i];
-                greatest[piece[v]] = greatest.TryGetValue(piece[v], out float most) ? Mathf.Max(most, sum) : sum;
+                greatest[piece[v]] = Mathf.Max(greatest[piece[v]], sum);
             }
             float[] change = Change(Samples(source, skin, same, v => greatest[piece[v]] > Takes), plan.Worn(r), skin.world, same, before, free);
             Hold(source, skin.world, same, before, change);
@@ -384,7 +384,7 @@ namespace lilMCR.SoftPhysics
             var vertex = new List<BoneWeight1>();
             int Side(BoneWeight1 w)
             {
-                int bone = bones.IndexOf(w.boneIndex < slots ? Same(all[w.boneIndex], used) : newBones[w.boneIndex]);
+                int bone = w.boneIndex < slots ? kind[w.boneIndex] : bones.IndexOf(newBones[w.boneIndex]);
                 return bone < 0 ? 2 : onLeft[bone] ? 0 : 1;
             }
             var changed = new List<int>();
@@ -489,10 +489,11 @@ namespace lilMCR.SoftPhysics
                 int[] t = mesh.GetTriangles(sub);
                 for (int i = 0; i < t.Length; i += 3)
                 {
-                    if (!follows(t[i]) || !worn.Placed(t[i]) || !worn.Placed(t[i + 1]) || !worn.Placed(t[i + 2])) continue;
+                    if (!follows(t[i])) continue;
                     Vector3 a = at[t[i]], b = at[t[i + 1]], c = at[t[i + 2]];
                     float edge = Mathf.Max((a - b).magnitude, Mathf.Max((b - c).magnitude, (c - a).magnitude));
                     if (Away((a + b + c) / 3f) > Outer + edge / size) continue;
+                    if (!worn.Placed(t[i]) || !worn.Placed(t[i + 1]) || !worn.Placed(t[i + 2])) continue;
                     float area = Vector3.Cross(b - a, c - a).magnitude;
                     if (!(area > 0f)) continue;
                     if (edge <= Fine * size)
@@ -745,7 +746,7 @@ namespace lilMCR.SoftPhysics
         }
 
         // A button, buckle or ring moves as one, so it keeps its shape.
-        void Stiff(SoftSkin worn, int[] piece, Dictionary<int, float> greatest, float[] before, float[] change)
+        void Stiff(SoftSkin worn, int[] piece, float[] greatest, float[] before, float[] change)
         {
             var groups = new Dictionary<int, List<int>>();
             for (int v = 0; v < piece.Length; v++)
@@ -802,7 +803,15 @@ namespace lilMCR.SoftPhysics
                 next++;
                 Matrix4x4 m = Matrix4x4.zero;
                 for (int i = at; i < at + counts[v]; i++)
-                    for (int e = 0; e < 16; e++) m[e] += weights[i].weight * now[weights[i].boneIndex][e];
+                {
+                    // Field by field: the indexer of Matrix4x4 costs more than the sum itself.
+                    ref Matrix4x4 b = ref now[weights[i].boneIndex];
+                    float share = weights[i].weight;
+                    m.m00 += share * b.m00; m.m10 += share * b.m10; m.m20 += share * b.m20; m.m30 += share * b.m30;
+                    m.m01 += share * b.m01; m.m11 += share * b.m11; m.m21 += share * b.m21; m.m31 += share * b.m31;
+                    m.m02 += share * b.m02; m.m12 += share * b.m12; m.m22 += share * b.m22; m.m32 += share * b.m32;
+                    m.m03 += share * b.m03; m.m13 += share * b.m13; m.m23 += share * b.m23; m.m33 += share * b.m33;
+                }
                 if (Mathf.Abs(m.determinant) < 1e-18f) continue;
                 Matrix4x4 back = m.inverse * skin.matrix[v];
                 Vector3 p = back.MultiplyPoint3x4(points[v]);
