@@ -222,8 +222,6 @@ namespace liltoon_MCR
                     excluded.Clear();
                     excludedSaved.Clear();
                     CollectTargets();
-                    activeCache = ActiveTargets();
-                    lilCache = LilScopeTargets();
                 }
 
                 int active = activeCache.Count;
