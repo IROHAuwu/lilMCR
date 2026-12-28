@@ -19,7 +19,6 @@ namespace liltoon_MCR
         public Action Resume;
         public Func<Material, Material> UnwrapMaterial;
         public Func<GameObject, int> RestoreCloneForBuild;
-        public Func<GameObject, bool> IsOwnedPreviewObject;
     }
 
     /// <summary>
@@ -372,24 +371,6 @@ namespace liltoon_MCR
             Material[] result = new Material[mats.Length];
             for(int i = 0; i < mats.Length; i++) result[i] = UnwrapMaterial(mats[i]);
             return result;
-        }
-
-        /// <summary>Returns true when <paramref name="obj"/> is owned by a registered preview system or NDMF preview scene.</summary>
-        public static bool IsOwnedPreviewObject(GameObject obj)
-        {
-            if(obj == null) return false;
-            if(MacaronCore.IsNdmfPreviewObject(obj)) return true;
-            for(int i = 0; i < s_registrationList.Count; i++)
-            {
-                MacaronLivePreviewRegistration reg = s_registrationList[i];
-                if(reg.IsOwnedPreviewObject == null) continue;
-                try { if(reg.IsOwnedPreviewObject(obj)) return true; }
-                catch(Exception ex)
-                {
-                    Debug.LogWarning("[lilMCR Preview Coordinator] " + reg.Id + " IsOwnedPreviewObject failed: " + ex.Message);
-                }
-            }
-            return false;
         }
 
         /// <summary>

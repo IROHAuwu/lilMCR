@@ -92,7 +92,6 @@ namespace lilMCR.EdgeFade
                 Resume = ResumeAllPreviews,
                 UnwrapMaterial = UnwrapPreviewMaterial,
                 RestoreCloneForBuild = RestoreCloneForBuild,
-                IsOwnedPreviewObject = IsOwnedPreviewObject,
             });
             AssemblyReloadEvents.beforeAssemblyReload -= OnStaticBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnStaticBeforeAssemblyReload;
@@ -142,15 +141,6 @@ namespace lilMCR.EdgeFade
                 }
             }
             return null;
-        }
-
-        static bool IsOwnedPreviewObject(GameObject obj)
-        {
-            if (obj == null) return false;
-            foreach (var w in s_instances)
-                if (w != null && w.previewObject == obj)
-                    return true;
-            return false;
         }
 
         static int RestoreCloneForBuild(GameObject avatarRoot)
