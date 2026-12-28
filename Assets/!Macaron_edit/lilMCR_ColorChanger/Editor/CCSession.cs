@@ -97,6 +97,7 @@ namespace liltoon_MCR.ColorChanger
         public bool oddSupported = true;
 
         public RenderTexture toned;
+        public bool tonedShared;      // toned belongs to a job of another session
         public Texture Src { get { return toned != null ? (Texture)toned : source; } }
         public readonly List<string> bakedLayers = new List<string>();
 
@@ -106,7 +107,8 @@ namespace liltoon_MCR.ColorChanger
             CCGpu.Release(attrA); attrA = null;
             CCGpu.Release(attrB); attrB = null;
             CCGpu.Release(attrC); attrC = null;
-            CCGpu.Release(toned); toned = null;
+            if(!tonedShared) CCGpu.Release(toned);
+            toned = null;
         }
     }
 
@@ -160,7 +162,6 @@ namespace liltoon_MCR.ColorChanger
         }
 
         public CCSession hairColors;
-        bool hairAsOutfit;
 
         public static CCOutfitSettings HairAsOutfit(CCHairSettings h)
         {
@@ -190,7 +191,7 @@ namespace liltoon_MCR.ColorChanger
 
         public void Analyze(GameObject target, MacaronColorChanger settings, bool outfitAnalysis = true)
         {
-            Dispose(!hairAsOutfit);
+            Dispose();
             outfitSize = -1f;
             switchedFeatures = null;
             root = target;
@@ -247,11 +248,6 @@ namespace liltoon_MCR.ColorChanger
                 CCCategory c = Category(s.material);
                 if(c == CCCategory.Skip) continue;
                 CCMesh.LoadGeometry(s);
-                if(hairAsOutfit)
-                {
-                    if(c == CCCategory.Hair) AddToJob(outfitJobs, s, CCCategory.Outfit, true);
-                    continue;
-                }
                 switch(c)
                 {
                     case CCCategory.Outfit: if(outfitAnalysis) AddToJob(outfitJobs, s, c, true); break;
@@ -262,7 +258,6 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var s in slots)
             {
-                if(hairAsOutfit) break;
                 if(s.eyeTriangles == null || s.eyeTriangles.Length < 12) continue;
                 CCMaterialEntry e = materials.FirstOrDefault(x => x.key == CCMaterials.Key(s.material));
                 if(e == null || !e.supported || e.category != CCCategory.Skip) continue;
@@ -294,12 +289,33 @@ namespace liltoon_MCR.ColorChanger
                 if(m.category != CCCategory.Skip && CCMaterials.HasGradationMap(m.material))
                     warnings.Add(CCText.F("「{0}」使用了漸層映射（Gradation Map），換色結果可能和預覽不同。", m.material.name));
 
-            if(!hairAsOutfit && outfitAnalysis && hairJobs.Any(j => j.category == CCCategory.Hair))
+            if(outfitAnalysis && hairJobs.Any(j => j.category == CCCategory.Hair))
             {
-                hairColors = new CCSession { hairAsOutfit = true };
-                hairColors.Analyze(target, settings, true);
+                hairColors = new CCSession();
+                hairColors.AnalyzeHairOf(this);
                 if(!hairColors.HasOutfit) { hairColors.Dispose(false); hairColors = null; }
             }
+        }
+
+        // The hair of an analyzed session as if it were an outfit. Uses its slots and decoded textures, so it is disposed first.
+        void AnalyzeHairOf(CCSession from)
+        {
+            root = from.root;
+            avatarTarget = from.avatarTarget;
+            frame = from.frame;
+            slots = from.slots;
+            foreach(var kv in from.categoryByKey) categoryByKey[kv.Key] = kv.Value;
+            foreach(var s in slots) if(Category(s.material) == CCCategory.Hair) AddToJob(outfitJobs, s, CCCategory.Outfit, true);
+            foreach(var j in outfitJobs)
+            {
+                CCTexJob same = from.hairJobs.FirstOrDefault(x => x.slots[0] == j.slots[0]);
+                if(same != null && same.toned != null) { j.toned = same.toned; j.tonedShared = true; j.tint = Color.white; }
+                else Decode(j);
+                AnalyzeOutfit(j);
+            }
+            MeasureVisibility();
+            BuildFamilies();
+            outfitParts.AddRange(outfitJobs.SelectMany(j => j.parts).Distinct().OrderBy(p => p));
         }
 
         // The categories set by hand: by the material itself, by the one it was converted from, by the name.
