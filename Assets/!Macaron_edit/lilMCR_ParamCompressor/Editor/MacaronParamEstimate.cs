@@ -446,22 +446,10 @@ namespace liltoon_MCR
 
         private const string LastKey = "lilMCR.ParamCompressor.Last/";
 
-        public static void RecordLast(string avatarName, int before, int after)
-        {
-            RecordLast(avatarName, before, before, after, before == after ? LastMode.None : LastMode.TimeDivision);
-        }
-
         public static void RecordLast(string avatarName, int before, int afterNative, int afterFinal, LastMode mode)
         {
             if(string.IsNullOrEmpty(avatarName)) return;
             EditorPrefs.SetString(LastKey + CleanName(avatarName), before + "," + afterNative + "," + afterFinal + "," + (int)mode);
-        }
-
-        public static bool TryGetLast(GameObject avatar, out int before, out int after)
-        {
-            int afterNative;
-            LastMode mode;
-            return TryGetLast(avatar, out before, out afterNative, out after, out mode);
         }
 
         public static bool TryGetLast(GameObject avatar, out int before, out int afterNative, out int afterFinal, out LastMode mode)
@@ -570,13 +558,8 @@ namespace liltoon_MCR
             return cached;
         }
 
-        /// <summary>Draws the three-stage estimate chart with recalculate button. Returns true when refresh requested.</summary>
-        public static bool DrawChart(GameObject avatar, Result r)
-        {
-            return DrawChart(avatar, r, null);
-        }
-
-        /// <summary>Draws the three-stage estimate chart with recalculate button and optional per-parameter quick exclude.</summary>
+        /// <summary>Draws the three-stage estimate chart with recalculate button and optional per-parameter quick exclude.
+        /// Returns true when refresh requested.</summary>
         public static bool DrawChart(GameObject avatar, Result r, MacaronParamCompressor compressor)
         {
             bool refresh = false;

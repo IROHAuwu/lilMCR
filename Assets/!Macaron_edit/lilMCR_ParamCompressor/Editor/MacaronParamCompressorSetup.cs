@@ -12,12 +12,6 @@ namespace liltoon_MCR
     [InitializeOnLoad]
     public static class MacaronParamCompressorSetup
     {
-        public const string ObjectName = MacaronContainer.ParamCompressorName;
-        public const string PrefabFileName = "lilMCR Param Compressor.prefab";
-        public const string PrefabFolder = MacaronCore.GeneratedDir;
-        public const string LegacyPrefabFolder = MacaronCore.LegacyGeneratedDir;
-        public const string PrefabPath = PrefabFolder + "/" + PrefabFileName;
-        public const string LegacyPrefabPath = LegacyPrefabFolder + "/" + PrefabFileName;
         private const string MenuPath = MacaronCore.MenuRoot + "Param Compressor パラメータ圧縮/Add 追加 (Selected Avatar)";
 
         static MacaronParamCompressorSetup()
