@@ -964,7 +964,7 @@ namespace liltoon_MCR
             }
 
             // Swap the converted materials in on every renderer that uses one of the sources.
-            SwapAvatarMaterials(avatar, result);
+            SwapAvatarMaterials(avatar, result, "lilMCR Assign Materials");
 
             // Outfit toggles, FaceEmo expressions, and other material swaps in the avatar's clips follow converted/reset materials.
             foreach(Entry e in RemapConvertedClipMaterials(avatar, plan, result, isolatedSources, log))
@@ -1148,7 +1148,7 @@ namespace liltoon_MCR
                 result[e.Material] = output;
             }
 
-            SwapAvatarMaterials(targetAvatar, result);
+            SwapAvatarMaterials(targetAvatar, result, "lilMCR Assign Materials");
 
             foreach(Entry e in RemapConvertedClipMaterials(targetAvatar, entries, result, isolatedSources, log))
             {
@@ -1207,14 +1207,14 @@ namespace liltoon_MCR
             if(material.HasProperty("_MCR_SkinEnable")) material.SetFloat("_MCR_SkinEnable", 0f);
         }
 
-        private static void SwapAvatarMaterials(GameObject targetAvatar, Dictionary<Material, Material> result)
+        private static void SwapAvatarMaterials(GameObject targetAvatar, Dictionary<Material, Material> result, string undoName)
         {
             foreach(Renderer r in targetAvatar.GetComponentsInChildren<Renderer>(true))
             {
                 Material[] current = r.sharedMaterials;
                 Material[] swapped = current.Select(x => x != null && result.ContainsKey(x) ? result[x] : x).ToArray();
                 if(current.SequenceEqual(swapped)) continue;
-                Undo.RecordObject(r, "lilMCR Assign Materials");
+                Undo.RecordObject(r, undoName);
                 r.sharedMaterials = swapped;
                 EditorUtility.SetDirty(r);
                 if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
@@ -1501,23 +1501,11 @@ namespace liltoon_MCR
             int undoGroup = Undo.GetCurrentGroup();
 
             int restored = restoreMap.Count;
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
-            {
-                Material[] current = r.sharedMaterials;
-                Material[] swapped = current.Select(x => x != null && restoreMap.ContainsKey(x) ? restoreMap[x] : x).ToArray();
-                if(current.SequenceEqual(swapped)) continue;
-                Undo.RecordObject(r, "lilMCR Restore Materials");
-                r.sharedMaterials = swapped;
-                EditorUtility.SetDirty(r);
-                if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
-            }
+            SwapAvatarMaterials(avatar, restoreMap, "lilMCR Restore Materials");
 
             StringBuilder message = new StringBuilder(ML.F("已換回 {0} 個原本的材質。", restored));
-            if(restoreMap.Count > 0)
-            {
-                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, restoreMap, "lilMCR Restore Materials"))
-                    message.Append('\n').Append(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回轉換後的材質。", kept));
-            }
+            foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, restoreMap, "lilMCR Restore Materials"))
+                message.Append('\n').Append(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回轉換後的材質。", kept));
             int prefabProtected = 0;
             if(EditorPrefs.GetBool(PrefRestoreCleanup, true))
             {
