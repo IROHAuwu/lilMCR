@@ -154,22 +154,10 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        public static string EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string cur = parts[0];
-            for(int i = 1; i < parts.Length; i++)
-            {
-                string next = cur + "/" + parts[i];
-                if(!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(cur, parts[i]);
-                cur = next;
-            }
-            return cur;
-        }
-
         public static string Export(CCSession session, CCSession.Result r, string name)
         {
-            string folder = EnsureFolder(GeneratedFolder + "/" + CCSession.SafeFileName(name) + "/" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            string folder = GeneratedFolder + "/" + CCSession.SafeFileName(name) + "/" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            MacaronCore.EnsureFolder(folder);
             var written = new Dictionary<RenderTexture, string>();
             var used = UsedNames(folder);
             AssetDatabase.StartAssetEditing();

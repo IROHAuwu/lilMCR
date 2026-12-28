@@ -579,7 +579,7 @@ namespace liltoon_MCR.ColorChanger
 
         public static MacaronColorSet Save(string name, CCOutfitSettings o)
         {
-            CCOutput.EnsureFolder(SetFolder);
+            MacaronCore.EnsureFolder(SetFolder);
             string file = CCSession.SafeFileName(string.IsNullOrWhiteSpace(name) ? "Palette" : name.Trim());
             string path = SetFolder + "/" + file + ".asset";
             MacaronColorSet existing = Find(name);

@@ -72,19 +72,6 @@ namespace liltoon_MCR.NeckSeam
             return copy;
         }
 
-        static string EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string cur = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = cur + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(cur, parts[i]);
-                cur = next;
-            }
-            return cur;
-        }
-
         static readonly HashSet<char> NotInNames = new HashSet<char>(Path.GetInvalidFileNameChars()) { '/', '\\' };
 
         static string Safe(string name)
@@ -103,9 +90,9 @@ namespace liltoon_MCR.NeckSeam
                     throw new InvalidOperationException(NeckText.Pick("材質或網格已變更，請重新產生預覽。", "A material or mesh changed. Generate the preview again.",
                         "マテリアルまたはメッシュが変更されました。プレビューを作り直してください。", "머티리얼 또는 메시가 변경되었습니다. 미리보기를 다시 생성하세요."));
             }
-            string parent = EnsureFolder(Root);
-            string folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(parent, Safe(avatarName)));
-            if (string.IsNullOrEmpty(folder)) throw new IOException("Unable to create a folder in " + parent);
+            MacaronCore.EnsureFolder(Root);
+            string folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(Root, Safe(avatarName)));
+            if (string.IsNullOrEmpty(folder)) throw new IOException("Unable to create a folder in " + Root);
 
             var renderers = new List<SkinnedMeshRenderer>();
             foreach (var part in plan.Parts) if (!renderers.Contains(part.Renderer)) renderers.Add(part.Renderer);
