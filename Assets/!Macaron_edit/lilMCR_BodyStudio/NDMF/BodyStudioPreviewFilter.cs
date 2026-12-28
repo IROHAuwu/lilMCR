@@ -277,16 +277,6 @@ namespace lilMCR.BodyStudio
             bool anyChanged = false;
             var liveIds = new HashSet<int>();
 
-            if (s_avatarTopoHashes.Count == 0)
-            {
-                foreach (GameObject avatarRoot in avatars)
-                {
-                    int id = avatarRoot.GetInstanceID();
-                    s_avatarTopoHashes[id] = ComputeAvatarTopologySignature(avatarRoot, tMerge, tProxy);
-                }
-                return;
-            }
-
             foreach (GameObject avatarRoot in avatars)
             {
                 int id = avatarRoot.GetInstanceID();
