@@ -365,7 +365,7 @@ namespace lilMCR.EdgeFade
                 if (a > b) (a, b) = (b, a);
                 return !seen.Add((a, b, c));
             }
-            var use = new Dictionary<long, int>();
+            var use = new Dictionary<long, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
@@ -381,7 +381,7 @@ namespace lilMCR.EdgeFade
                     }
                 }
             }
-            var selUse = new Dictionary<long, int>();
+            var selUse = new Dictionary<long, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
             seen.Clear();
             if (selectionBorder)
                 foreach (int ti in selected)
