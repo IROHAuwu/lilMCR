@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Unity.Collections;
-using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -34,7 +33,6 @@ namespace lilMCR.BodyStudio
     public struct BodyCircumferenceReport
     {
         public bool IsValid;
-        public int BodyRendererCount;
         public BodyCircumferenceSlice Bust;
         public BodyCircumferenceSlice Underbust;
         public BodyCircumferenceSlice Waist;
@@ -51,18 +49,6 @@ namespace lilMCR.BodyStudio
                 case BodyCircumferenceKind.Hip: return Hip;
                 case BodyCircumferenceKind.Thigh: return Thigh;
                 default: return default;
-            }
-        }
-
-        public void Set(BodyCircumferenceKind measureKind, in BodyCircumferenceSlice slice)
-        {
-            switch (measureKind)
-            {
-                case BodyCircumferenceKind.Bust: Bust = slice; break;
-                case BodyCircumferenceKind.Underbust: Underbust = slice; break;
-                case BodyCircumferenceKind.Waist: Waist = slice; break;
-                case BodyCircumferenceKind.Hip: Hip = slice; break;
-                case BodyCircumferenceKind.Thigh: Thigh = slice; break;
             }
         }
     }
@@ -254,18 +240,6 @@ namespace lilMCR.BodyStudio
         public static BodyCircumferenceReport Measure(
             GameObject avatarRoot,
             BodyBoneMap boneMap,
-            MacaronBodyStudio studio)
-        {
-            if (studio == null)
-                return MeasureBaseline(avatarRoot, boneMap, null);
-
-            BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
-            return Measure(avatarRoot, boneMap, in studio.main, in studio.fine, in prot, studio.cloth);
-        }
-
-        public static BodyCircumferenceReport Measure(
-            GameObject avatarRoot,
-            BodyBoneMap boneMap,
             in BodyMainParams main,
             in BodyFineParams fine,
             in BodyProtectionSettings protection,
@@ -291,7 +265,6 @@ namespace lilMCR.BodyStudio
 
             GetAvatarBasis(avatarRoot.transform, out Vector3 right, out Vector3 up, out Vector3 forward);
 
-            report.BodyRendererCount = cache.Meshes.Count;
             report.Bust = EvaluateKindFromSkinned(cache, BodyCircumferenceKind.Bust, in main, postWorld, right, up, forward);
             report.Underbust = EvaluateKindFromSkinned(cache, BodyCircumferenceKind.Underbust, in main, postWorld, right, up, forward);
             report.Waist = EvaluateKindFromSkinned(cache, BodyCircumferenceKind.Waist, in main, postWorld, right, up, forward);
@@ -303,32 +276,6 @@ namespace lilMCR.BodyStudio
                 || report.Hip.IsValid
                 || report.Thigh.IsValid;
             return report;
-        }
-
-        /// <summary>
-        /// Solves 1-DOF aspect-ratio-locked parameters on a MacaronBodyStudio component with Undo support.
-        /// </summary>
-        public static BodyCircumferenceSolveResult SolveTargetCircumference(
-            GameObject avatarRoot,
-            MacaronBodyStudio studio,
-            BodyCircumferenceKind measureKind,
-            float targetCm,
-            string undoLabel = "Solve Body Studio Circumference")
-        {
-            if (avatarRoot == null || studio == null)
-                return default;
-
-            var draft = BodyStudioDraft.FromComponent(studio);
-            BodyCircumferenceSolveResult res = SolveTargetCircumference(avatarRoot, null, draft, measureKind, targetCm);
-            if (res.Succeeded)
-            {
-                Undo.RecordObject(studio, undoLabel);
-                draft.CopyTo(studio);
-                EditorUtility.SetDirty(studio);
-                if (PrefabUtility.IsPartOfPrefabInstance(studio))
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(studio);
-            }
-            return res;
         }
 
         /// <summary>
