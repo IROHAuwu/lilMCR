@@ -150,7 +150,6 @@ namespace lilMCR.BodyStudio
             {
                 Bone = a.Root,
                 ScaleMultiplier = Vector3.one,
-                FingerLengthAxis = -1,
                 PropagatedScaleMultiplier = Vector3.one,
                 ObliqueScaleRotation = Quaternion.identity,
                 AttachedTo = a.Bone,
@@ -242,7 +241,6 @@ namespace lilMCR.BodyStudio
                             Bone = cur,
                             ScaleMultiplier = scale,
                             LocalPositionDelta = shift,
-                            FingerLengthAxis = -1,
                             PropagatedScaleMultiplier = Vector3.one,
                             ObliqueScaleRotation = Quaternion.identity,
                         };

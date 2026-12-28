@@ -667,12 +667,12 @@ namespace lilMCR.BodyStudio
 
                 if (armature != null)
                 {
-                    MergeTarget(mapByBone, armature, Vector3.one * m.overallHeight, Vector3.zero, false, false, -1);
+                    MergeTarget(mapByBone, armature, Vector3.one * m.overallHeight, Vector3.zero, false);
                 }
                 else if (map.Hips != null)
                 {
                     Vector3 posDelta = map.Hips.localPosition * (m.overallHeight - 1f);
-                    MergeTarget(mapByBone, map.Hips, Vector3.one * m.overallHeight, posDelta, false, false, -1);
+                    MergeTarget(mapByBone, map.Hips, Vector3.one * m.overallHeight, posDelta, false);
                 }
             }
 
@@ -683,7 +683,7 @@ namespace lilMCR.BodyStudio
                 Vector3 s = Vector3.one;
                 s[rx] = m.hipWidth;
                 s[fz] = m.hipDepth;
-                MergeTarget(mapByBone, map.Hips, s, Vector3.zero, true, false, -1);
+                MergeTarget(mapByBone, map.Hips, s, Vector3.zero, true);
             }
 
             // 3. Spine / Chest / UpperChest (isolated scale + torso length propagation + posture)
@@ -704,7 +704,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, map.Neck, neckUHat, m.neckLength, neckWidthScale, neckDepthScale, out Quaternion neckObRot, out Vector3 neckObScale);
                     bool useOb = (neckObScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, map.Neck, neckObScale, neckLocalDelta, true, false, -1, useOb, neckObRot);
+                    MergeTarget(mapByBone, map.Neck, neckObScale, neckLocalDelta, true, useOb, neckObRot);
                     PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength, skinnedBoneSet, preMaBoneMap, neckUHat);
                 }
                 else
@@ -714,7 +714,7 @@ namespace lilMCR.BodyStudio
                     ns[neckLenAxis] = m.neckLength;
                     ns[neckWidthAxis] = neckWidthScale;
                     ns[neckDepthAxis] = neckDepthScale;
-                    MergeTarget(mapByBone, map.Neck, ns, neckLocalDelta, true, false, -1);
+                    MergeTarget(mapByBone, map.Neck, ns, neckLocalDelta, true);
                     PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength, skinnedBoneSet, preMaBoneMap);
                 }
             }
@@ -724,7 +724,7 @@ namespace lilMCR.BodyStudio
             {
                 Vector3 avatarHeadScale = f.headScaleXYZ * m.headSize;
                 Vector3 headLocalScale = MapAvatarVectorToBoneLocalScale(rootTf, map.Head, avatarHeadScale);
-                MergeTarget(mapByBone, map.Head, headLocalScale, Vector3.zero, false, false, -1);
+                MergeTarget(mapByBone, map.Head, headLocalScale, Vector3.zero, false);
             }
 
             // 6. Shoulders / Collarbone & Breasts & Hip Aux (Left & Right)
@@ -959,12 +959,12 @@ namespace lilMCR.BodyStudio
                     {
                         Quaternion cObRot = Quaternion.Inverse(inLimb) * obliqueRot.Value;
                         bool useCOb = Quaternion.Angle(cObRot, Quaternion.identity) > 1e-3f;
-                        MergeTarget(mapByBone, c, parentLocalScale, Vector3.zero, true, false, -1, useCOb, cObRot);
+                        MergeTarget(mapByBone, c, parentLocalScale, Vector3.zero, true, useCOb, cObRot);
                     }
                     else
                     {
                         Vector3 auxScale = MapScaleToChildDirectional(inLimb, parentLocalScale);
-                        MergeTarget(mapByBone, c, auxScale, Vector3.zero, true, false, -1);
+                        MergeTarget(mapByBone, c, auxScale, Vector3.zero, true);
                     }
                     NoteLimb(mapByBone, c, parentLimb);
                 }
@@ -1021,7 +1021,7 @@ namespace lilMCR.BodyStudio
                 Vector3 section = parentLimb.InverseTransformPoint(to.position) - parentLimb.InverseTransformPoint(from.position);
                 float offset = Vector3.Dot(section, dir) * (lenScale - 1f);
                 if (Mathf.Abs(offset) <= 1e-7f) continue;
-                MergeTarget(mapByBone, to, Vector3.one, from.InverseTransformVector(parentLimb.TransformVector(dir * offset)), false, false, -1);
+                MergeTarget(mapByBone, to, Vector3.one, from.InverseTransformVector(parentLimb.TransformVector(dir * offset)), false);
             }
         }
 
@@ -1078,18 +1078,18 @@ namespace lilMCR.BodyStudio
                     {
                         Quaternion gcObRot = Quaternion.Inverse(gc.rotation) * limbIsoWorldRot;
                         bool useGcOb = Quaternion.Angle(gcObRot, Quaternion.identity) > 1e-3f;
-                        MergeTarget(mapByBone, gc, rootLimbScale, gcPosDelta, true, false, -1, useGcOb, gcObRot);
+                        MergeTarget(mapByBone, gc, rootLimbScale, gcPosDelta, true, useGcOb, gcObRot);
                     }
                     else
                     {
                         Vector3 gcScale = MapScaleToChildDirectional(invLimbRot * gc.rotation, rootLimbScale);
-                        MergeTarget(mapByBone, gc, gcScale, gcPosDelta, true, false, -1);
+                        MergeTarget(mapByBone, gc, gcScale, gcPosDelta, true);
                     }
                     NoteLimb(mapByBone, gc, rootLimb);
                 }
                 else if (gcPosDelta.sqrMagnitude > 1e-12f)
                 {
-                    MergeTarget(mapByBone, gc, Vector3.one, gcPosDelta, false, false, -1);
+                    MergeTarget(mapByBone, gc, Vector3.one, gcPosDelta, false);
                 }
 
                 ApplyChainedLimbAuxChildren(
@@ -1120,7 +1120,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, map.Spine, spUHat, spineLen, m.torsoWaistWidth, m.torsoWaistDepth, out Quaternion spRot, out Vector3 spScale);
                     bool useOb = (spScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, map.Spine, spScale, postureDelta, true, false, -1, useOb, spRot);
+                    MergeTarget(mapByBone, map.Spine, spScale, postureDelta, true, useOb, spRot);
                     PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen, skinnedBoneSet, preMaBoneMap, spUHat);
                 }
                 else
@@ -1130,7 +1130,7 @@ namespace lilMCR.BodyStudio
                     ss[lenAxis] = spineLen;
                     ss[widthAxis] = m.torsoWaistWidth;
                     ss[depthAxis] = m.torsoWaistDepth;
-                    MergeTarget(mapByBone, map.Spine, ss, postureDelta, true, false, -1);
+                    MergeTarget(mapByBone, map.Spine, ss, postureDelta, true);
                     PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen, skinnedBoneSet, preMaBoneMap);
                 }
             }
@@ -1146,7 +1146,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, map.Chest, chUHat, chestLen, cw, cd, out Quaternion chRot, out Vector3 chScale);
                     bool useOb = (chScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, map.Chest, chScale, Vector3.zero, true, false, -1, useOb, chRot);
+                    MergeTarget(mapByBone, map.Chest, chScale, Vector3.zero, true, useOb, chRot);
                     PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap, chUHat);
                 }
                 else
@@ -1156,7 +1156,7 @@ namespace lilMCR.BodyStudio
                     cs[lenAxis] = chestLen;
                     cs[widthAxis] = cw;
                     cs[depthAxis] = cd;
-                    MergeTarget(mapByBone, map.Chest, cs, Vector3.zero, true, false, -1);
+                    MergeTarget(mapByBone, map.Chest, cs, Vector3.zero, true);
                     PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap);
                 }
             }
@@ -1171,7 +1171,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, map.UpperChest, ucUHat, chestLen, ucw, ucd, out Quaternion ucRot, out Vector3 ucScale);
                     bool useOb = (ucScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, map.UpperChest, ucScale, Vector3.zero, true, false, -1, useOb, ucRot);
+                    MergeTarget(mapByBone, map.UpperChest, ucScale, Vector3.zero, true, useOb, ucRot);
                     PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap, ucUHat);
                 }
                 else
@@ -1181,7 +1181,7 @@ namespace lilMCR.BodyStudio
                     ucs[lenAxis] = chestLen;
                     ucs[widthAxis] = ucw;
                     ucs[depthAxis] = ucd;
-                    MergeTarget(mapByBone, map.UpperChest, ucs, Vector3.zero, true, false, -1);
+                    MergeTarget(mapByBone, map.UpperChest, ucs, Vector3.zero, true);
                     PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap);
                 }
             }
@@ -1234,7 +1234,7 @@ namespace lilMCR.BodyStudio
                 {
                     delta[lenAxis] = PlaceIn(parentBone, direct)[lenAxis] * (lengthScale - 1f);
                 }
-                MergeTarget(mapByBone, direct, Vector3.one, ToOwnParent(parentBone, direct, delta), false, false, -1);
+                MergeTarget(mapByBone, direct, Vector3.one, ToOwnParent(parentBone, direct, delta), false);
             }
 
             // Also propagate torso length to any auxiliary skinned bone directly under parentBone
@@ -1251,7 +1251,7 @@ namespace lilMCR.BodyStudio
                         Vector3 u = obliqueDir.Value;
                         float offset = Vector3.Dot(PlaceIn(parentBone, c), u) * (lengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
-                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false);
                     }
                     else
                     {
@@ -1259,7 +1259,7 @@ namespace lilMCR.BodyStudio
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
                         Vector3 delta = Vector3.zero;
                         delta[lenAxis] = offset;
-                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false);
                     }
                 }
             }
@@ -1293,20 +1293,20 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, shoulder, clavUHat, clavLen, 1f, 1f, out Quaternion clavRot, out Vector3 clavScale);
                     bool useOb = (clavScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, shoulder, clavScale, localDelta, true, false, -1, useOb, clavRot);
+                    MergeTarget(mapByBone, shoulder, clavScale, localDelta, true, useOb, clavRot);
                     PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen, skinnedBoneSet, preMaBoneMap, clavUHat);
                 }
                 else
                 {
                     Vector3 cs = BuildAxisScale(clavLenAxis, clavLen, 1f, 1f);
-                    MergeTarget(mapByBone, shoulder, cs, localDelta, true, false, -1);
+                    MergeTarget(mapByBone, shoulder, cs, localDelta, true);
                     PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen, skinnedBoneSet, preMaBoneMap);
                 }
             }
             else if (upperArm != null)
             {
                 Vector3 localDelta = WorldDeltaToParentLocal(upperArm, shoulderWorldOffset);
-                MergeTarget(mapByBone, upperArm, Vector3.one, localDelta, false, false, -1);
+                MergeTarget(mapByBone, upperArm, Vector3.one, localDelta, false);
             }
 
             // Breast root bone (propagating scale so child mid/tip inherit once without compounding)
@@ -1326,7 +1326,7 @@ namespace lilMCR.BodyStudio
                 Vector3 bWorldOffset = rootTf.up * m.breastHeight.Get(isLeft)
                     + outwardDir * m.breastSpacing.Get(isLeft);
                 Vector3 bLocalDelta = WorldDeltaToParentLocal(bRoot, bWorldOffset);
-                MergeTarget(mapByBone, bRoot, localBreastScale, bLocalDelta, false, false, -1);
+                MergeTarget(mapByBone, bRoot, localBreastScale, bLocalDelta, false);
             }
 
             // Hip auxiliary meat bones (root-most only so chains don't compound)
@@ -1348,7 +1348,7 @@ namespace lilMCR.BodyStudio
                     if (hb == null || (above != null && hipSet.Contains(above))) continue;
                     Vector3 hLocalScale = MapAvatarVectorToBoneLocalScale(rootTf, hb, avatarHipScale);
                     Vector3 hLocalDelta = WorldDeltaToParentLocal(hb, hWorldOffset);
-                    MergeTarget(mapByBone, hb, hLocalScale, hLocalDelta, false, false, -1);
+                    MergeTarget(mapByBone, hb, hLocalScale, hLocalDelta, false);
                 }
             }
         }
@@ -1393,7 +1393,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueUpDepthFrame(rootTf, upperArm, uaUHat, uLen, uUpScale, uDepthScale, out Quaternion uaRot, out Vector3 uaScale);
                     bool useOb = (uaScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, upperArm, uaScale, Vector3.zero, true, false, -1, useOb, uaRot);
+                    MergeTarget(mapByBone, upperArm, uaScale, Vector3.zero, true, useOb, uaRot);
                     PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet, preMaBoneMap, uaUHat);
                     ApplyLimbAuxiliaryBones(upperArm, lowerArm, uaScale, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)uaRot : null, uaUHat);
                 }
@@ -1404,7 +1404,7 @@ namespace lilMCR.BodyStudio
                     us[lenAxis] = uLen;
                     us[upAxis] = uUpScale;
                     us[depthAxis] = uDepthScale;
-                    MergeTarget(mapByBone, upperArm, us, Vector3.zero, true, false, -1);
+                    MergeTarget(mapByBone, upperArm, us, Vector3.zero, true);
                     PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet, preMaBoneMap);
                     ApplyLimbAuxiliaryBones(upperArm, lowerArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
@@ -1425,7 +1425,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueUpDepthFrame(rootTf, lowerArm, laUHat, lLen, lUpScale, lDepthScale, out Quaternion laRot, out Vector3 laScale);
                     bool useOb = (laScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, lowerArm, laScale, Vector3.zero, true, false, -1, useOb, laRot);
+                    MergeTarget(mapByBone, lowerArm, laScale, Vector3.zero, true, useOb, laRot);
                     PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet, preMaBoneMap, laUHat);
                     ApplyLimbAuxiliaryBones(lowerArm, hand, laScale, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)laRot : null, laUHat);
                 }
@@ -1436,7 +1436,7 @@ namespace lilMCR.BodyStudio
                     ls[lenAxis] = lLen;
                     ls[upAxis] = lUpScale;
                     ls[depthAxis] = lDepthScale;
-                    MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true, false, -1);
+                    MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true);
                     PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet, preMaBoneMap);
                     ApplyLimbAuxiliaryBones(lowerArm, hand, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
@@ -1445,7 +1445,7 @@ namespace lilMCR.BodyStudio
             if (hand != null)
             {
                 float hs = f.handSize.Get(isLeft);
-                MergeTarget(mapByBone, hand, Vector3.one * hs, Vector3.zero, false, false, -1);
+                MergeTarget(mapByBone, hand, Vector3.one * hs, Vector3.zero, false);
             }
 
             // Dynamic Axis-Agnostic Fingers
@@ -1507,13 +1507,13 @@ namespace lilMCR.BodyStudio
                             fs[fUpAxis] = fUpScale;
                             fs[fDepthAxis] = fDepthScale;
                             // Propagating scale on proximal scales entire aligned finger cleanly once
-                            MergeTarget(mapByBone, fb, fs, Vector3.zero, false, true, axis);
+                            MergeTarget(mapByBone, fb, fs, Vector3.zero, false);
                         }
                         else if (allowOblique && obliqueDirByFinger != null && obliqueDirByFinger.TryGetValue(fb, out Vector3 fbUHat))
                         {
                             BuildObliqueUpDepthFrame(rootTf, fb, fbUHat, fLen, fUpScale, fDepthScale, out Quaternion fbRot, out Vector3 fbScale);
                             bool useOb = (fbScale - Vector3.one).sqrMagnitude > 1e-8f;
-                            MergeTarget(mapByBone, fb, fbScale, Vector3.zero, childFinger != null || useOb, true, axis, useOb, fbRot);
+                            MergeTarget(mapByBone, fb, fbScale, Vector3.zero, childFinger != null || useOb, useOb, fbRot);
                             if (childFinger != null)
                                 PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap, fbUHat);
                         }
@@ -1525,7 +1525,7 @@ namespace lilMCR.BodyStudio
                             fs[fUpAxis] = fUpScale;
                             fs[fDepthAxis] = fDepthScale;
                             // Rotated thumb/phalanx: isolate parent phalanges so each scales along its own axis without shear
-                            MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
+                            MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null);
                             if (childFinger != null)
                                 PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap);
                         }
@@ -1535,13 +1535,13 @@ namespace lilMCR.BodyStudio
                         bool parentAligned = !chainHasOblique && IsFingerChainAxisAligned(fingerRoot, FindDirectChildInSet(fingerRoot, fingerSet), axisByFinger, fingerSet);
                         if (parentAligned)
                         {
-                            MergeTarget(mapByBone, fb, Vector3.one, Vector3.zero, false, true, axis);
+                            MergeTarget(mapByBone, fb, Vector3.one, Vector3.zero, false);
                         }
                         else if (allowOblique && obliqueDirByFinger != null && obliqueDirByFinger.TryGetValue(fb, out Vector3 fbUHat))
                         {
                             BuildObliqueUpDepthFrame(rootTf, fb, fbUHat, fLen, fUpScale, fDepthScale, out Quaternion fbRot, out Vector3 fbScale);
                             bool useOb = (fbScale - Vector3.one).sqrMagnitude > 1e-8f;
-                            MergeTarget(mapByBone, fb, fbScale, Vector3.zero, childFinger != null || useOb, true, axis, useOb, fbRot);
+                            MergeTarget(mapByBone, fb, fbScale, Vector3.zero, childFinger != null || useOb, useOb, fbRot);
                             if (childFinger != null)
                                 PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap, fbUHat);
                         }
@@ -1552,7 +1552,7 @@ namespace lilMCR.BodyStudio
                             fs[axis] = fLen;
                             fs[fUpAxis] = fUpScale;
                             fs[fDepthAxis] = fDepthScale;
-                            MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
+                            MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null);
                             if (childFinger != null)
                                 PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap);
                         }
@@ -1680,7 +1680,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, upperLeg, ulUHat, finalScaleU, uWidthScale, uDepthScale, out Quaternion ulRot, out Vector3 ulScale);
                     bool useOb = (ulScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, upperLeg, ulScale, gapDelta, true, false, -1, useOb, ulRot);
+                    MergeTarget(mapByBone, upperLeg, ulScale, gapDelta, true, useOb, ulRot);
                     PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet, preMaBoneMap, ulUHat);
                     ApplyLimbAuxiliaryBones(upperLeg, lowerLeg, ulScale, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)ulRot : null, ulUHat);
                 }
@@ -1691,7 +1691,7 @@ namespace lilMCR.BodyStudio
                     us[lenAxis] = finalScaleU;
                     us[widthAxis] = uWidthScale;
                     us[depthAxis] = uDepthScale;
-                    MergeTarget(mapByBone, upperLeg, us, gapDelta, true, false, -1);
+                    MergeTarget(mapByBone, upperLeg, us, gapDelta, true);
                     PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet, preMaBoneMap);
                     ApplyLimbAuxiliaryBones(upperLeg, lowerLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
@@ -1719,7 +1719,7 @@ namespace lilMCR.BodyStudio
                 {
                     BuildObliqueWidthDepthFrame(rootTf, lowerLeg, llUHat, finalScaleL, lWidthScale, lDepthScale, out Quaternion llRot, out Vector3 llScale);
                     bool useOb = (llScale - Vector3.one).sqrMagnitude > 1e-8f;
-                    MergeTarget(mapByBone, lowerLeg, llScale, Vector3.zero, true, false, -1, useOb, llRot);
+                    MergeTarget(mapByBone, lowerLeg, llScale, Vector3.zero, true, useOb, llRot);
                     PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet, preMaBoneMap, llUHat);
                     ApplyLimbAuxiliaryBones(lowerLeg, foot, llScale, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)llRot : null, llUHat);
                 }
@@ -1730,7 +1730,7 @@ namespace lilMCR.BodyStudio
                     ls[lenAxis] = finalScaleL;
                     ls[widthAxis] = lWidthScale;
                     ls[depthAxis] = lDepthScale;
-                    MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true, false, -1);
+                    MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true);
                     PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet, preMaBoneMap);
                     ApplyLimbAuxiliaryBones(lowerLeg, foot, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
@@ -1746,7 +1746,7 @@ namespace lilMCR.BodyStudio
                 if (fHeight <= 0f) fHeight = 1f;
                 Vector3 avatarFootScale = new Vector3(fSize * fWidth, fSize * fHeight, fSize * fLen);
                 Vector3 localFootScale = MapAvatarVectorToBoneLocalScale(rootTf, foot, avatarFootScale);
-                MergeTarget(mapByBone, foot, localFootScale, Vector3.zero, false, false, -1);
+                MergeTarget(mapByBone, foot, localFootScale, Vector3.zero, false);
                 if (toes != null && toes.parent == foot)
                 {
                     // Foot propagating scale already scales toes automatically
@@ -1782,7 +1782,7 @@ namespace lilMCR.BodyStudio
                     {
                         delta[parentLenAxis] = childBone.localPosition[parentLenAxis] * (parentLengthScale - 1f);
                     }
-                    MergeTarget(mapByBone, childBone, Vector3.one, delta, false, false, -1);
+                    MergeTarget(mapByBone, childBone, Vector3.one, delta, false);
                 }
                 else if (childBone.IsChildOf(parentBone))
                 {
@@ -1803,7 +1803,7 @@ namespace lilMCR.BodyStudio
                         {
                             delta[parentLenAxis] = direct.localPosition[parentLenAxis] * (parentLengthScale - 1f);
                         }
-                        MergeTarget(mapByBone, direct, Vector3.one, delta, false, false, -1);
+                        MergeTarget(mapByBone, direct, Vector3.one, delta, false);
                     }
                 }
             }
@@ -1822,7 +1822,7 @@ namespace lilMCR.BodyStudio
                         Vector3 u = obliqueDir.Value;
                         float offset = Vector3.Dot(PlaceIn(parentBone, c), u) * (parentLengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
-                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false);
                     }
                     else
                     {
@@ -1830,7 +1830,7 @@ namespace lilMCR.BodyStudio
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
                         Vector3 delta = Vector3.zero;
                         delta[parentLenAxis] = offset;
-                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false);
                     }
                 }
             }
@@ -1842,8 +1842,6 @@ namespace lilMCR.BodyStudio
             Vector3 scaleMult,
             Vector3 localPosDelta,
             bool isIsolated,
-            bool isFinger,
-            int fingerAxis,
             bool hasObliqueRot = false,
             Quaternion obliqueRot = default)
         {
@@ -1880,8 +1878,6 @@ namespace lilMCR.BodyStudio
                     existing.ObliqueScaleRotation = obliqueRot;
                 }
                 existing.LocalPositionDelta += localPosDelta;
-                existing.IsFingerBone |= isFinger;
-                if (fingerAxis >= 0) existing.FingerLengthAxis = fingerAxis;
                 dict[bone] = existing;
             }
             else
@@ -1892,8 +1888,6 @@ namespace lilMCR.BodyStudio
                     ScaleMultiplier = scaleMult,
                     LocalPositionDelta = localPosDelta,
                     IsIsolatedScale = isIsolated,
-                    IsFingerBone = isFinger,
-                    FingerLengthAxis = fingerAxis,
                     HasPropagatedScale = false,
                     PropagatedScaleMultiplier = Vector3.one,
                     HasObliqueScaleRotation = isIsolated && hasObliqueRot,

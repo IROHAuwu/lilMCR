@@ -717,8 +717,6 @@ namespace lilMCR.BodyStudio
         public Vector3 ScaleMultiplier;
         public Vector3 LocalPositionDelta;
         public bool IsIsolatedScale;
-        public bool IsFingerBone;
-        public int FingerLengthAxis;
         public bool HasPropagatedScale;
         public Vector3 PropagatedScaleMultiplier;
         public bool HasObliqueScaleRotation;
