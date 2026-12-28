@@ -789,6 +789,19 @@ namespace liltoon_MCR
             return usable.Count > 0 ? usable : supported;
         }
 
+        // FinishScope(mats, name)[0] without asking all of them, null when it is empty.
+        private static Material FirstOfFinishScope(List<Material> mats, string name)
+        {
+            Material first = null;
+            foreach(Material m in mats)
+            {
+                if(!MacaronCore.SupportsFinishProperty(m, name)) continue;
+                if(!MacaronCore.IsLockedByPcf(m, name)) return m;
+                if(first == null) first = m;
+            }
+            return first;
+        }
+
         // true when the active targets do not all have the same value for this property.
         private bool IsMixed(string name)
         {
@@ -949,8 +962,8 @@ namespace liltoon_MCR
             {
                 string name = work.shader.GetPropertyName(i);
                 if(!MacaronCore.IsFinishProperty(name)) continue;
-                List<Material> scope = FinishScope(list, name);
-                if(scope.Count > 0) MacaronCore.CopyProperty(scope[0], work, name);
+                Material first = FirstOfFinishScope(list, name);
+                if(first != null) MacaronCore.CopyProperty(first, work, name);
                 else MacaronCore.ResetPropertyToDefault(work, name);
             }
             LoadLilFromFirstTarget();
