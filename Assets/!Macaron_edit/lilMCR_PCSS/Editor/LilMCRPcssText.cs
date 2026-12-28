@@ -66,10 +66,6 @@ namespace lilMCR.PCSS
               new[] { "PCSS requires exactly one \"#define LIL_CUSTOM_PROPERTIES\" in custom.hlsl.",
                       "PCSS には custom.hlsl に「#define LIL_CUSTOM_PROPERTIES」がちょうど 1 つ必要です。", "PCSS에는 custom.hlsl에 \"#define LIL_CUSTOM_PROPERTIES\"가 정확히 하나 필요합니다." } },
             // Inspector
-            { "lilMCR PCSS（柔和影子）", new[] { "lilMCR PCSS (soft shadows)", "lilMCR PCSS（ソフトシャドウ）", "lilMCR PCSS (부드러운 그림자)" } },
-            { "使用 Macaron > lilMCR PCSS > Setup 為角色建立專用光源，用「Batch Settings」一次調整整個角色。",
-              new[] { "Create the avatar's dedicated light with Macaron > lilMCR PCSS > Setup; adjust the whole avatar at once with \"Batch Settings\".",
-                      "Macaron > lilMCR PCSS > Setup でアバター専用ライトを作成し、「Batch Settings」でアバター全体をまとめて調整できます。", "Macaron > lilMCR PCSS > Setup에서 아바타 전용 라이트를 만들고, \"Batch Settings\"로 아바타 전체를 한 번에 조정하세요." } },
             { "影子", new[] { "Shadow", "影", "그림자" } },
             { "進階", new[] { "Advanced", "詳細", "고급" } },
             // PCSS mask
@@ -121,7 +117,6 @@ namespace lilMCR.PCSS
             { "開關：跟隨 lilMCR 總開關（目前開啟）", new[] { "Switch: follows lilMCR's master switch (currently on)", "スイッチ：lilMCR のメインスイッチに連動（現在オン）", "스위치: lilMCR 전체 스위치를 따름 (현재 켜짐)" } },
             { "光源方向", new[] { "Light direction", "ライトの方向", "광원 방향" } },
             { "專用光源的柔和落影。選擇角色，按一下就完成。", new[] { "Soft cast shadows from a dedicated light. Pick the avatar and apply.", "専用ライトによるやわらかな落ち影。アバターを選んで適用するだけ。", "전용 라이트로 만드는 부드러운 그림자. 아바타를 고르고 버튼 한 번이면 끝납니다." } },
-            { "拖動圓盤調整專用光源的方向（以角色為基準）。", new[] { "Drag on the disc to set the dedicated light's direction (relative to the avatar).", "円盤をドラッグして専用ライトの方向を調整します（アバター基準）。", "원판을 드래그해 전용 라이트의 방향을 정합니다 (아바타 기준)." } },
             { "選擇角色", new[] { "Select the avatar", "アバターを選択", "아바타 선택" } },
             { "編輯器預覽：開（點擊關閉）", new[] { "Editor preview: ON (click to turn off)", "エディタープレビュー：オン（クリックでオフ）", "에디터 미리보기: 켜짐 (클릭해서 끄기)" } },
             { "編輯器預覽：關（點擊在 Unity 中預覽影子）", new[] { "Editor preview: OFF (click to preview the shadows in Unity)", "エディタープレビュー：オフ（クリックで Unity 上で影をプレビュー）", "에디터 미리보기: 꺼짐 (클릭해서 Unity에서 그림자 미리보기)" } },
@@ -259,9 +254,6 @@ namespace lilMCR.PCSS
             { "找不到 PCSS 版本的著色器：{0}。請按「重新產生著色器」。",
               new[] { "PCSS version of the shader not found: {0}. Press \"Regenerate shaders\".",
                       "PCSS 版のシェーダーが見つかりません：{0}。「シェーダーを再生成」を押してください。", "PCSS 버전 셰이더를 찾을 수 없습니다: {0}. \"셰이더 다시 생성\"을 누르세요." } },
-            { "這些材質也被其他物件使用，它們會一起變成 PCSS 版本：{0}。若只想改這個角色，請先讓它使用自己的材質副本。",
-              new[] { "These materials are also used by other objects, which switch to PCSS as well: {0}. To change only this avatar, give it its own copies of the materials first.",
-                      "これらのマテリアルは他のオブジェクトでも使われているため、一緒に PCSS 版になります：{0}。このアバターだけを変更したい場合は、先にマテリアルを複製して割り当ててください。", "이 머티리얼은 다른 오브젝트에서도 사용 중이라 함께 PCSS 버전으로 바뀝니다: {0}. 이 아바타만 바꾸려면 먼저 머티리얼 복사본을 지정하세요." } },
             { "注意：重新執行 lilMCR 的轉換後，材質會回到原本的 lilMCR 著色器，請再按一次套用。",
               new[] { "Note: after running lilMCR's converter again the materials are back on the original lilMCR shaders; press Apply again.",
                       "注意：lilMCR の変換を再実行するとマテリアルは元の lilMCR シェーダーに戻ります。もう一度「適用」を押してください。", "주의: lilMCR 변환을 다시 실행하면 머티리얼이 원래 lilMCR 셰이더로 돌아가므로 \"적용\"을 한 번 더 누르세요." } },
