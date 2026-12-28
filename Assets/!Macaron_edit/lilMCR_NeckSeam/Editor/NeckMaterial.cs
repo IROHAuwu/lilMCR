@@ -145,6 +145,25 @@ namespace liltoon_MCR.NeckSeam
                 scale = ignoreST ? Vector2.one : m.GetTextureScale(property);
                 offset = ignoreST ? Vector2.zero : m.GetTextureOffset(property);
             }
+            internal void Fill(Color32[] pixels, int width, int height, Func<Vector4, Color32> convert)
+            {
+                Color last = Color.white;
+                Color32 result = convert(last);
+                if (image == null)
+                {
+                    for (int i = 0; i < pixels.Length; i++) pixels[i] = result;
+                    return;
+                }
+                var grid = new NeckImage.Grid(image, width, height, scale, offset);
+                for (int y = 0, i = 0; y < height; y++)
+                    for (int x = 0; x < width; x++, i++)
+                    {
+                        Color c = grid.At(x, y);
+                        if (c.r != last.r || c.g != last.g || c.b != last.b || c.a != last.a) { last = c; result = convert(c); }
+                        pixels[i] = result;
+                    }
+            }
+
             internal Vector4 At(Vector2 mainUV) => image == null ? Vector4.one : (Vector4)image.Sample(Vector2.Scale(mainUV, scale) + offset);
         }
 
@@ -217,11 +236,7 @@ namespace liltoon_MCR.NeckSeam
                 if (!ownOn && strongest < 1f / 255f) continue;
 
                 var pixels = new Color32[count];
-                for (int i = 0; i < count; i++)
-                {
-                    Vector4 r = ownOn ? Ratio(Mul(os, ownMask.At(cov.TexelUV(i))), ns) : Vector4.zero;
-                    pixels[i] = Bytes(r);
-                }
+                if (ownOn) ownMask.Fill(pixels, cov.Width, cov.Height, strength => Bytes(Ratio(Mul(os, strength), ns)));
                 foreach (var h in cov.Hits)
                 {
                     if (!cov.MixReached(perVertex, h, out var want)) continue;

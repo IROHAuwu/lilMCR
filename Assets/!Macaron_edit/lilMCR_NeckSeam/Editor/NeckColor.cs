@@ -129,9 +129,10 @@ namespace liltoon_MCR.NeckSeam
                 low = new int[count]; high = new int[count]; part = new float[count];
                 for (int i = 0; i < count; i++)
                 {
-                    float uv = (i + .5f) / count;
-                    uv = uv * scale;
-                    uv = uv + offset;
+                    // The casts round like the Vector2 fields that Sample gets: without them Mono may keep more digits.
+                    float uv = (float)((i + .5f) / count);
+                    uv = (float)(uv * scale);
+                    uv = (float)(uv + offset);
                     float at = uv * size - 0.5f;
                     int cell = Mathf.FloorToInt(point ? at + 0.5f : at);
                     low[i] = Wrap(cell, size, mode);
