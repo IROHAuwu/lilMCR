@@ -1039,29 +1039,8 @@ namespace liltoon_MCR.Indent
 
                 if (canTess)
                 {
-                    if (!alreadyTess)
-                    {
-                        copy.shader = targetShader;
-                    }
-                    copy.renderQueue = rq;
-
-                    if (!alreadyTess)
-                    {
-                        copy.SetFloat(MacaronIndent.PropTessMode, 1f);
-                        if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
-                        copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
-                        copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
-                    }
-                    else
-                    {
-                        copy.SetFloat(MacaronIndent.PropTessMode, 0f);
-                        if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
-                        if (overrideTessParams)
-                        {
-                            copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
-                            copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
-                        }
-                    }
+                    MacaronIndentTessellation.ApplyTessellationToClone(
+                        copy, targetShader, alreadyTess, forceTessEnable, overrideTessParams, maxFactor, targetEdge, rq);
 
                     if (setUV6Ready) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
                     MacaronCore.SyncCapturePass(copy);
