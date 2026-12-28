@@ -277,7 +277,7 @@ namespace liltoon_MCR.ColorChanger
             }
             eyeBoneMaterials += materials.Count(x => x.byEyeBones && x.category == CCCategory.Eye);
 
-            foreach(var j in outfitJobs.Concat(hairJobs).Concat(eyeJobs)) Decode(j);
+            foreach(var j in outfitJobs.Concat(hairJobs.Where(IsRecolored)).Concat(eyeJobs)) Decode(j);
             foreach(var j in eyeJobs) BakeLayers(j);
             foreach(var j in outfitJobs) AnalyzeOutfit(j);
             MeasureVisibility();
@@ -1740,6 +1740,9 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
+        // Lashes and brows keep their colors.
+        static bool IsRecolored(CCTexJob j) { return j.category != CCCategory.Lash && j.category != CCCategory.Brow; }
+
         void AnalyzeHair()
         {
             var hairSlots = hairJobs.Where(j => j.category == CCCategory.Hair).SelectMany(j => j.slots).ToList();
@@ -1807,7 +1810,7 @@ namespace liltoon_MCR.ColorChanger
             }
 
             var partAttr = new Dictionary<CCSlot, Vector3[]>();
-            foreach(var s in hairJobs.SelectMany(j => j.slots))
+            foreach(var s in hairJobs.Where(IsRecolored).SelectMany(j => j.slots))
             {
                 if(s.positions == null || s.triangles.Length == 0 || partAttr.ContainsKey(s)) continue;
                 int n = CCMesh.IslandCount(s);
@@ -1841,7 +1844,7 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var j in hairJobs)
             {
-                if(j.category == CCCategory.Lash || j.category == CCCategory.Brow) continue;
+                if(!IsRecolored(j)) continue;
                 Vector2Int size = AttrDims(j.Src);
                 j.attrC = CCGpu.NewDataRT(size.x, size.y);
                 var uvc = new CCUvMesh();
@@ -2727,7 +2730,7 @@ namespace liltoon_MCR.ColorChanger
             var gk = new Vector4[8]; var ga = new Vector4[8]; var gb = new Vector4[8]; var gr = new Vector4[8];
             float shading = h.shading;
 
-            if(j.category == CCCategory.Lash || j.category == CCCategory.Brow) return;
+            if(!IsRecolored(j)) return;
             if(!h.enabled) return;
             baseOn = h.recolor;
             baseTarget = CCMath.SrgbToLab(h.color);
