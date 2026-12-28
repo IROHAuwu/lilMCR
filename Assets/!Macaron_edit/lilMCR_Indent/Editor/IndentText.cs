@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using liltoon_MCR;
 
 // The NDMF plugin reports build warnings with these four-language strings.
 [assembly: InternalsVisibleTo("lilMCR.Indent.NDMF")]

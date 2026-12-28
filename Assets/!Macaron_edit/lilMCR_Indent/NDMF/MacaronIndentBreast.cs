@@ -1,7 +1,6 @@
 #if LILMCR_VRCSDK_AVATARS
 using System;
 using System.Collections.Generic;
-using liltoon_MCR;
 using UnityEditor;
 using UnityEngine;
 using VRC.Dynamics;
