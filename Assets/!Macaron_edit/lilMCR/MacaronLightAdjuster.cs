@@ -343,7 +343,7 @@ namespace liltoon_MCR
             return group == SubMenuGroup.ShadowDirection ? "陰影方向" : "光源方向";
         }
 
-        private static string SubMenuIconName(SubMenuGroup group)
+        private static string SubMenuIconName()
         {
             return "MCR_Icon_DirectionSub";
         }
@@ -643,7 +643,7 @@ namespace liltoon_MCR
                         string subLabel = ML.T(SubMenuLabelKey(c.Group));
                         Component dm = AdjusterItem(menuItems, SubMenuRowKey(c.Group), go.transform, subLabel, tItem);
                         subGo = dm.gameObject;
-                        SetSubMenu(dm, subLabel, LoadMenuIcon(SubMenuIconName(c.Group)));
+                        SetSubMenu(dm, subLabel, LoadMenuIcon(SubMenuIconName()));
                         Dirty(dm);
                         subMenus[c.Group] = subGo;
                     }
@@ -1319,11 +1319,11 @@ namespace liltoon_MCR
                 if(menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
                 {
                     SubMenuGroup detected = DetectSubMenuGroup(child, itemType, child.name);
-                    edited |= detected == SubMenuGroup.None || menu.icon != LoadMenuIcon(SubMenuIconName(detected));
+                    edited |= detected == SubMenuGroup.None || menu.icon != LoadMenuIcon(SubMenuIconName());
                     if(edited != (pass == 1)) continue;
                     CollectAdjusterMenu(child, itemType, wanted, rows);
                     // A submenu without our name or icon is the user's own, whatever was moved into it.
-                    if(detected == SubMenuGroup.None || (menu.name != child.name && menu.icon != LoadMenuIcon(SubMenuIconName(detected)))) continue;
+                    if(detected == SubMenuGroup.None || (menu.name != child.name && menu.icon != LoadMenuIcon(SubMenuIconName()))) continue;
                     key = SubMenuRowKey(detected);
                     if(rows.ContainsKey(key)) continue;
                     keep = Array.Exists(wanted, c => c.Group == detected);
@@ -1607,7 +1607,7 @@ namespace liltoon_MCR
             var lights = new List<Light>();
             var seen = new HashSet<Light>();
             if(avatarRoot == null || string.IsNullOrEmpty(rigName)) return lights;
-            Transform holder = (rigName == PcssRigName || rigName == MacaronContainer.LegacyPcssLightName)
+            Transform holder = rigName == PcssRigName
                 ? MacaronContainer.FindPcssRig(avatarRoot.gameObject)
                 : MacaronContainer.FindDepthSource(avatarRoot.gameObject);
             if(holder == null) return lights;
@@ -2539,10 +2539,7 @@ namespace liltoon_MCR
 
             Vector3 dirWS = vecWS / distance;
             Vector3 d = new Vector3(Vector3.Dot(dirWS, -root.right), Vector3.Dot(dirWS, root.up), Vector3.Dot(dirWS, root.forward));
-            if(d.sqrMagnitude > 1e-6f) d.Normalize(); else d = Vector3.forward;
-            initialPitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg, -89f, 89f);
-            float horizSq = d.x * d.x + d.z * d.z;
-            initialYawDeg = horizSq > 1e-8f ? Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg : 0f;
+            DirectionToYawPitch(d, out initialYawDeg, out initialPitchDeg);
 
             if(headingTf == null)
             {
