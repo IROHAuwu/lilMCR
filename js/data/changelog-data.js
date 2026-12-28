@@ -1,6 +1,61 @@
 // Lazy-loaded Changelog data for #changelog route
 export const CHANGELOG = [
   {
+    "ver": "v2.3.1",
+    "date": "2026/12/28",
+    "major": true,
+    "tags": [
+      "perf",
+      "fix"
+    ],
+    "ja": [
+      {
+        "k": "fix",
+        "t": "VRCFury との併用：Modular Avatar が入っていない、または古いプロジェクトで lilMCR のメニューや PCSS を使うと、アップロード後に VRCFury のアニメーションが常にオンになる問題を修正。口が開いたままになる、SPS の動きが止まらない、トグルが切り替わらないといった症状が直ります"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio／Sheer Hair：Avatar Optimizer（AAO）のメッシュ削除コンポーネントを付けた部分だけ、編集中のプレビューで床の高さ・全体の大きさ・体型などの変更についてこない問題を修正"
+      },
+      {
+        "k": "fix",
+        "t": "Neck Seam：「影設定を合わせる」だけをオンにすると、適用できない問題を修正"
+      },
+      {
+        "k": "perf",
+        "t": "アップロード時間の短縮（見た目変化なし）：アバターが実際に使うシェーダーだけを準備するようにし、アップロード時の待ち時間を短縮。GTAO や Lite を使うマテリアルではさらに短くなります"
+      },
+      {
+        "k": "perf",
+        "t": "各ツールの高速化（結果は変わりません）：Neck Seam の適用と Face Fix の分析にかかる時間を短縮し、細かいメッシュでの Edge Fade・Mesh Editor の操作もなめらかに。Color Changer・Body Studio・Sheer Hair・Mask Generator の処理も軽くし、使われていないコードを整理"
+      }
+    ],
+    "zh": [
+      {
+        "k": "fix",
+        "t": "VRCFury 並用：修正專案沒有安裝 Modular Avatar 或版本較舊時，使用 lilMCR 的選單或 PCSS 後上傳，VRCFury 的動畫會一直處於開啟狀態的問題。嘴巴合不起來、SPS 動作停不下來、開關切換沒反應等狀況都會恢復正常"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio／Sheer Hair：修正裝了 Avatar Optimizer（AAO）移除網格元件的部位，在編輯時的預覽中不會跟著地板高度、整體大小與體型等調整變動的問題"
+      },
+      {
+        "k": "fix",
+        "t": "Neck Seam：修正只開啟「同步陰影參數」時無法套用的問題"
+      },
+      {
+        "k": "perf",
+        "t": "縮短上傳時間（畫質完全不變）：上傳時只準備角色真正用到的著色器，減少等待；使用 GTAO 或 Lite 的材質會再更快一些"
+      },
+      {
+        "k": "perf",
+        "t": "各工具加速（結果完全不變）：縮短 Neck Seam 套用與 Face Fix 分析的時間，在細緻的網格上操作 Edge Fade 與 Mesh Editor 也更順暢；Color Changer、Body Studio、Sheer Hair 與 Mask Generator 的處理同樣變快，並清掉沒有用到的程式碼"
+      }
+    ],
+    "note_ja": "既存アバターのまま再変換なしでアップデートできます。VRCFury の修正を反映するには、アバターの再アップロードが必要です。アップデート後に lilMCR のマテリアルが一度だけ自動で保存し直されることがありますが、見た目は変わりません。また、lilMCR は MIT ライセンスのオープンソースになりました。作者名とライセンス表記を残せば、自由に利用・改変・再配布できます（同梱している他の方の素材やコードは、それぞれのライセンスに従います）。",
+    "note_zh": "既有角色可直接更新，不必重新轉換；VRCFury 的修正需要重新上傳角色才會生效。更新後 lilMCR 的材質可能會自動重新存檔一次，外觀不會改變。另外，lilMCR 已改為 MIT 授權的開放原始碼專案，只要保留作者名稱與授權聲明，就能自由使用、修改與再散布（內附他人製作的部分，仍依各自的授權）。"
+  },
+  {
     "ver": "v2.3.0",
     "date": "2026/12/24",
     "major": true,
