@@ -1649,7 +1649,6 @@ namespace lilMCR.BodyStudio
             Transform upperLeg = isLeft ? map.LeftUpperLeg : map.RightUpperLeg;
             Transform lowerLeg = isLeft ? map.LeftLowerLeg : map.RightLowerLeg;
             Transform foot = isLeft ? map.LeftFoot : map.RightFoot;
-            Transform toes = isLeft ? map.LeftToes : map.RightToes;
 
             float legLen = m.legLength.Get(isLeft);
             float ratio = f.calfLengthRatio.Get(isLeft);
@@ -1747,10 +1746,6 @@ namespace lilMCR.BodyStudio
                 Vector3 avatarFootScale = new Vector3(fSize * fWidth, fSize * fHeight, fSize * fLen);
                 Vector3 localFootScale = MapAvatarVectorToBoneLocalScale(rootTf, foot, avatarFootScale);
                 MergeTarget(mapByBone, foot, localFootScale, Vector3.zero, false);
-                if (toes != null && toes.parent == foot)
-                {
-                    // Foot propagating scale already scales toes automatically
-                }
             }
         }
 
