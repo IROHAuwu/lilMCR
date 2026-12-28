@@ -1054,7 +1054,7 @@ void LMP_IndentOS_Predecoded(
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
         float3 latVec;
         bool inside = MCR_IndentContactTerms(
-            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            i, origPosWS, smoothWS, softMargin, maxDepth,
             radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
 
         if(inside && u_i > 0.0)

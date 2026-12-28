@@ -558,7 +558,6 @@ bool MCR_IndentContactTerms(
     int index,
     float3 origPosWS,
     float3 smoothWS,
-    float selfScale,
     float softMargin,
     float maxDepth,
     out float radius,
@@ -1332,7 +1331,7 @@ void Macaron_IndentOS_Ex(
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
         float3 latVec;
         bool inside = MCR_IndentContactTerms(
-            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            i, origPosWS, smoothWS, softMargin, maxDepth,
             radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
 
         if(dAxis < 1e5)
@@ -1521,7 +1520,7 @@ void MCR_IndentEvalFS(
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
         float3 latVec;
         bool inside = MCR_IndentContactTerms(
-            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            i, origPosWS, smoothWS, softMargin, maxDepth,
             radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
 
         if(dAxis < 1e5)
@@ -1625,7 +1624,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
         float3 latVec;
         bool inside = MCR_IndentContactTerms(
-            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            i, origPosWS, smoothWS, softMargin, maxDepth,
             radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
 
         if(dAxis < 1e5)
