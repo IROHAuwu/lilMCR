@@ -711,24 +711,35 @@ namespace lilMCR.EdgeFade
         /// <summary>Copies edge values a few pixels outward so filtering and mipmaps do not pull white into the fade.</summary>
         static void Dilate(float[] mask, bool[] covered, int R, int steps)
         {
-            var done = (bool[])covered.Clone();
-            var next = new List<int>();
+            var state = new byte[covered.Length];      // 1 = has a value, 2 = waits in "next"
+            List<int> now = new List<int>(), next = new List<int>();
+            void Neighbor(int i) { if (state[i] == 0) { state[i] = 2; next.Add(i); } }
+            void Spread(int i)
+            {
+                int x = i % R;
+                if (x > 0) Neighbor(i - 1);
+                if (x < R - 1) Neighbor(i + 1);
+                if (i >= R) Neighbor(i - R);
+                if (i < state.Length - R) Neighbor(i + R);
+            }
+            for (int i = 0; i < state.Length; i++) if (covered[i]) state[i] = 1;
+            for (int i = 0; i < state.Length; i++) if (covered[i]) Spread(i);
             for (int s = 0; s < steps; s++)
             {
+                (now, next) = (next, now);
                 next.Clear();
-                for (int y = 0; y < R; y++)
-                    for (int x = 0; x < R; x++)
-                    {
-                        int i = y * R + x;
-                        if (done[i]) continue;
-                        float sum = 0f; int cnt = 0;
-                        if (x > 0 && done[i - 1]) { sum += mask[i - 1]; cnt++; }
-                        if (x < R - 1 && done[i + 1]) { sum += mask[i + 1]; cnt++; }
-                        if (y > 0 && done[i - R]) { sum += mask[i - R]; cnt++; }
-                        if (y < R - 1 && done[i + R]) { sum += mask[i + R]; cnt++; }
-                        if (cnt > 0) { mask[i] = sum / cnt; next.Add(i); }
-                    }
-                foreach (int i in next) done[i] = true;
+                foreach (int i in now)
+                {
+                    int x = i % R;
+                    float sum = 0f; int cnt = 0;
+                    if (x > 0 && state[i - 1] == 1) { sum += mask[i - 1]; cnt++; }
+                    if (x < R - 1 && state[i + 1] == 1) { sum += mask[i + 1]; cnt++; }
+                    if (i >= R && state[i - R] == 1) { sum += mask[i - R]; cnt++; }
+                    if (i < state.Length - R && state[i + R] == 1) { sum += mask[i + R]; cnt++; }
+                    mask[i] = sum / cnt;
+                }
+                foreach (int i in now) state[i] = 1;
+                foreach (int i in now) Spread(i);
             }
         }
 
@@ -786,10 +797,13 @@ namespace lilMCR.EdgeFade
             if (c.unmix <= 0f) return;
             var ink = new bool[w * h];
             var opaque = new Queue<int>();
+            int[] columns = new int[w], rows = new int[h];
+            for (int x = 0; x < w; x++) columns[x] = Mathf.Min(R - 1, x * R / w);
+            for (int y = 0; y < h; y++) rows[y] = Mathf.Min(R - 1, y * R / h) * R;
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                 {
-                    int ri = Mathf.Min(R - 1, y * R / h) * R + Mathf.Min(R - 1, x * R / w);
+                    int ri = rows[y] + columns[x];
                     if (!covered[ri]) continue;
                     float a = SampleBilinear(keyAlpha, R, (x + 0.5f) / w, (y + 0.5f) / h);
                     int i = y * w + x;
@@ -807,21 +821,18 @@ namespace lilMCR.EdgeFade
                     if (a >= 0.5f) { ink[i] = true; opaque.Enqueue(i); }
                 }
             // Fill the (now transparent) background with the nearest ink color: no white fringe from filtering / mipmaps.
-            var visited = (bool[])ink.Clone();
             while (opaque.Count > 0)
             {
                 int i = opaque.Dequeue(); int x = i % w, y = i / w;
-                void Spread(int j)
+                void Spread(int j, int jx, int jy)
                 {
-                    if (visited[j]) return;
-                    int ri = Mathf.Min(R - 1, (j / w) * R / h) * R + Mathf.Min(R - 1, (j % w) * R / w);
-                    if (!covered[ri]) return;
-                    visited[j] = true;
+                    if (ink[j] || !covered[rows[jy] + columns[jx]]) return;
+                    ink[j] = true;
                     var s = px[i]; var d = px[j];
                     px[j] = new Color32(s.r, s.g, s.b, d.a);
                     opaque.Enqueue(j);
                 }
-                if (x > 0) Spread(i - 1); if (x < w - 1) Spread(i + 1); if (y > 0) Spread(i - w); if (y < h - 1) Spread(i + w);
+                if (x > 0) Spread(i - 1, x - 1, y); if (x < w - 1) Spread(i + 1, x + 1, y); if (y > 0) Spread(i - w, x, y - 1); if (y < h - 1) Spread(i + w, x, y + 1);
             }
         }
 
