@@ -1882,7 +1882,7 @@ namespace liltoon_MCR.ColorChanger
                 }
                 RasterAttributes(uvm, j.attrA, j.attrB, 6, false);
                 // Measured without the wrapped copies: they must not move the color the whole hair is keyed to.
-                j.reference = MeanLab(j, j.attrB, false);
+                j.reference = MeanLab(j, j.attrB);
                 if(uvm.Wraps) RasterAttributes(uvm, j.attrA, j.attrB, 6, true);
             }
         }
@@ -1907,7 +1907,7 @@ namespace liltoon_MCR.ColorChanger
             return new Vector2Int(Mathf.Clamp(t.width, 4, AttrSize), Mathf.Clamp(t.height, 4, AttrSize));
         }
 
-        static Vector3 MeanLab(CCTexJob j, RenderTexture coverage, bool irisOnly)
+        static Vector3 MeanLab(CCTexJob j, RenderTexture coverage)
         {
             Vector2Int ad = AnalysisDims(j.Src);
             Color[] cov;
@@ -2529,7 +2529,7 @@ namespace liltoon_MCR.ColorChanger
             return new Texture2D(w, h, TextureFormat.RGBAFloat, false, true) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
         }
 
-        RecolorTables BindRecolor(Material pass, CCTexJob j, CCOutfitSettings o, bool useAnchors)
+        RecolorTables BindRecolor(Material pass, CCTexJob j, CCOutfitSettings o)
         {
             const int E = PaletteSize;
             int count = Mathf.Min(j.groups.Count, E);
@@ -2558,7 +2558,7 @@ namespace liltoon_MCR.ColorChanger
                 for(int x = 0; x < count; x++)
                 {
                     bool own = j.groups[x].family != null && manual.Contains(j.groups[x].family.key);
-                    bool f = useAnchors && j.follow != null && x < j.follow.GetLength(0) && y < j.follow.GetLength(1) && j.follow[x, y] && !own;
+                    bool f = j.follow != null && x < j.follow.GetLength(0) && y < j.follow.GetLength(1) && j.follow[x, y] && !own;
                     fp[y * E + x] = f ? Color.white : Color.clear;
                 }
             t.follow.SetPixels(fp); t.follow.Apply(false, false);
@@ -2579,8 +2579,8 @@ namespace liltoon_MCR.ColorChanger
             pass.SetTexture("_FollowTex", t.follow);
             pass.SetTexture("_KeptTex", t.kept);
             pass.SetTexture("_PieceTex", t.piece);
-            pass.SetTexture("_AnchorTex", useAnchors && j.anchorRT != null ? (Texture)j.anchorRT : Texture2D.blackTexture);
-            pass.SetFloat("_HasAnchors", useAnchors && j.anchorRT != null ? 1f : 0f);
+            pass.SetTexture("_AnchorTex", j.anchorRT != null ? (Texture)j.anchorRT : Texture2D.blackTexture);
+            pass.SetFloat("_HasAnchors", j.anchorRT != null ? 1f : 0f);
             pass.SetFloat("_BlendWidth", BlendWidth);
             pass.SetFloat("_Brightness", o.brightness);
             pass.SetFloat("_Contrast", o.contrast);
@@ -2628,7 +2628,7 @@ namespace liltoon_MCR.ColorChanger
 
             Material pass = CCGpu.Mat;
             var outputs = new Dictionary<Texture, RenderTexture>();
-            using(var tables = BindRecolor(pass, j, o, true))
+            using(var tables = BindRecolor(pass, j, o))
             {
                 // Main texture and textures laid out like it: keyed by the decoded main texture.
                 Func<Texture, bool, RenderTexture> keyed = (tex, isMain) =>
