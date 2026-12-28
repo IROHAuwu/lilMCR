@@ -97,7 +97,6 @@ namespace liltoon_MCR.Indent
         private static readonly List<Renderer> ProxyDisposeScratch = new List<Renderer>();
         private static readonly HashSet<Renderer> KeepProxyScratch = new HashSet<Renderer>();
         private static readonly Dictionary<Material, Material> OwnedCloneUpstream = new Dictionary<Material, Material>();
-        private static ScopedProxySession defaultProxySession;
 
         public static Renderer[] GetScopedPreviewTargets()
         {
@@ -151,8 +150,6 @@ namespace liltoon_MCR.Indent
 
             private readonly Dictionary<Renderer, Dictionary<int, SlotOverride>> overridesByProxy =
                 new Dictionary<Renderer, Dictionary<int, SlotOverride>>();
-            private readonly BuildTarget? buildTargetOverride;
-            private readonly Func<string, Shader> shaderResolver;
             private bool disposed;
 
             public ScopedProxySession()
@@ -160,19 +157,12 @@ namespace liltoon_MCR.Indent
                 ActiveProxySessions.Add(this);
             }
 
-            internal ScopedProxySession(BuildTarget buildTarget, Func<string, Shader> customShaderResolver)
-            {
-                buildTargetOverride = buildTarget;
-                shaderResolver = customShaderResolver;
-                ActiveProxySessions.Add(this);
-            }
-
             private void ApplySlotPreviewToOverride(SlotOverride ov, SlotPreview p)
             {
                 if (ov == null || ov.Applied == null || p == null || p.Temporary == null) return;
                 Material dst = ov.Applied;
-                BuildTarget target = buildTargetOverride ?? activePreviewBuildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget;
-                Func<string, Shader> resolver = shaderResolver ?? activePreviewShaderResolver;
+                BuildTarget target = activePreviewBuildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget;
+                Func<string, Shader> resolver = activePreviewShaderResolver;
 
                 if (MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
                     target,
@@ -570,12 +560,6 @@ namespace liltoon_MCR.Indent
             }
         }
 
-        public static void ApplyScopedPreviewProxy(Renderer original, Renderer proxy)
-        {
-            if (defaultProxySession == null) defaultProxySession = new ScopedProxySession();
-            defaultProxySession.Apply(original, proxy);
-        }
-
         private static void CopyScopedContacts(Renderer original, Renderer proxy)
         {
             ProxyBlock.Clear();
@@ -629,7 +613,6 @@ namespace liltoon_MCR.Indent
                 }
                 SessionScratch.Clear();
             }
-            defaultProxySession = null;
             OwnedCloneUpstream.Clear();
         }
 
