@@ -443,10 +443,7 @@ namespace liltoon_MCR
         /// resolution of its light here (Macaron cannot reference the add-on's assembly).</summary>
         public static event Action<GameObject, int> TierAppliedToAvatar;
 
-        /// <summary>Call after ApplyTier on an avatar's materials.</summary>
-        public static void ApplyTierToAvatar(GameObject avatar, int tier) { ApplyTierToAvatar(avatar, tier, null); }
-
-        /// <summary>ApplyTierToAvatar that leaves the given materials alone (the Converter's excluded materials).</summary>
+        /// <summary>Call after ApplyTier on an avatar's materials. Leaves the given materials alone (the Converter's excluded materials).</summary>
         public static void ApplyTierToAvatar(GameObject avatar, int tier, ICollection<Material> exclude)
         {
             string unused;

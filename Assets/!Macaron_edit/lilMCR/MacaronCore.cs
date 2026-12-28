@@ -21,7 +21,6 @@ namespace liltoon_MCR
         public const string LegacyConvertedMaterialsDir = "Assets/liltoon_MCR_ConvertedMaterials";
         public const string GeneratedDir = "Assets/lilMCR/Generated";
         public const string LegacyGeneratedDir = "Assets/liltoon_MCR_Generated";
-        public const string ConvertedFolder = ConvertedMaterialsDir;
         public const string ConvertedSuffix = "_MCR";
         public const string DepthSourceName = MacaronContainer.LegacyDepthSourceName;   // legacy constant; new code uses MacaronContainer.DepthSourceName
         public const string MenuRoot = "Macaron/";
@@ -41,8 +40,6 @@ namespace liltoon_MCR
         {
             return name == FinishGT7 || IsMainLookProperty(name) || IsPcssLookProperty(name);
         }
-
-        internal static bool SupportsFinish(Material m) { return SupportsFinishProperty(m, FinishGT7); }
 
         internal static bool SupportsFinishProperty(Material m, string property)
         {
@@ -378,47 +375,6 @@ namespace liltoon_MCR
             SetFloatIfPresent(m, "_MCR_IndentShadowFalloff", d.ShadowFalloff);
         }
 
-        /// <summary>True when a material name looks like eyes, eyelashes, teeth, tongue, or hair (typically skipped for skin indentation).</summary>
-        public static bool IsLikelyDelicateNonSkinMaterial(Material m)
-        {
-            if(m == null) return false;
-            string n = m.name.ToLowerInvariant();
-            if(n.IndexOf("lash", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("brow", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("cornea", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("iris", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("pupil", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("highlight", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("sclera", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("tear", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("tooth", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("teeth", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("tongue", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("hair", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("ahoge", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("bangs", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("twintail", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("まつげ", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("まつ毛", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("瞳", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("眉", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("白目", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("歯", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("舌", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("髪", StringComparison.Ordinal) >= 0 ||
-               n.IndexOf("目", StringComparison.Ordinal) >= 0)
-            {
-                return true;
-            }
-            if(n.IndexOf("eye", StringComparison.Ordinal) >= 0 &&
-               n.IndexOf("eyelid", StringComparison.Ordinal) < 0 &&
-               n.IndexOf("face", StringComparison.Ordinal) < 0)
-            {
-                return true;
-            }
-            return false;
-        }
-
         private static void SetFloatIfPresent(Material m, string prop, float val)
         {
             if(m.HasProperty(prop)) m.SetFloat(prop, val);
@@ -592,12 +548,6 @@ namespace liltoon_MCR
         public static bool SyncShaderKeywords(Material m)
         {
             return SyncShaderKeywords(m, false, true);
-        }
-
-        /// <summary>SyncShaderKeywords with optional forceAllowDepthFx (keeps _MCR_NO_DEPTH_FX disabled for animated materials).</summary>
-        public static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx)
-        {
-            return SyncShaderKeywords(m, forceAllowDepthFx, true);
         }
 
         /// <summary>Set by the NDMF keyword-sync plugin on domain load so MacaronKeywordAvatarSync defers to
@@ -961,12 +911,6 @@ namespace liltoon_MCR
         public static HashSet<Material> CollectAnimatedIndentMaterials(GameObject avatar)
         {
             return CollectAnimatedGroup(avatar, AnimIndent);
-        }
-
-        /// <summary>Returns the set of materials on avatar whose _MCR_OccMethod is animated by any clip (keeps dynamic fallback).</summary>
-        public static HashSet<Material> CollectAnimatedOccMethodMaterials(GameObject avatar)
-        {
-            return CollectAnimatedGroup(avatar, AnimOcc);
         }
 
         /// <summary>Returns the set of materials on avatar whose _MCR_SkinEnable switch is animated by any clip.</summary>
