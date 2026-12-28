@@ -596,16 +596,25 @@ namespace LilMCR.MaskGenerator
             int n = tris.Length / 3;
             var parents = new int[n];
             var points = new Dictionary<PosUvKey, int>();
+            var pointOf = new int[verts.Length];      // 0 = not looked up yet
             var edges = new Dictionary<ulong, int>(EdgeKeyComparer.Instance);
             for(int i = 0; i < n; i++) parents[i] = i;
             for(int t = 0; t < n; t++) for(int e = 0; e < 3; e++)
             {
                 int va = tris[t * 3 + e], vb = tris[t * 3 + (e + 1) % 3];
-                var a = new PosUvKey(verts[va], coords[va]);
-                var b = new PosUvKey(verts[vb], coords[vb]);
-                int ia, ib;
-                if(!points.TryGetValue(a, out ia)) { ia = points.Count; points.Add(a, ia); }
-                if(!points.TryGetValue(b, out ib)) { ib = points.Count; points.Add(b, ib); }
+                int ia = pointOf[va] - 1, ib = pointOf[vb] - 1;
+                if(ia < 0)
+                {
+                    var a = new PosUvKey(verts[va], coords[va]);
+                    if(!points.TryGetValue(a, out ia)) { ia = points.Count; points.Add(a, ia); }
+                    pointOf[va] = ia + 1;
+                }
+                if(ib < 0)
+                {
+                    var b = new PosUvKey(verts[vb], coords[vb]);
+                    if(!points.TryGetValue(b, out ib)) { ib = points.Count; points.Add(b, ib); }
+                    pointOf[vb] = ib + 1;
+                }
                 if(ia == ib) continue;
                 ulong key = ((ulong)(uint)Math.Min(ia, ib) << 32) | (uint)Math.Max(ia, ib);
                 int other;
