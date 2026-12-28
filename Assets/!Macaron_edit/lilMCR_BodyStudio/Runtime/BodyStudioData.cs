@@ -77,23 +77,6 @@ namespace lilMCR.BodyStudio
             return isLeft ? EffectiveLeft : EffectiveRight;
         }
 
-        public void Set(bool isLeft, float value)
-        {
-            if (syncLR)
-            {
-                left = value;
-                right = value;
-            }
-            else if (isLeft)
-            {
-                left = value;
-            }
-            else
-            {
-                right = value;
-            }
-        }
-
         public void SetBoth(float value)
         {
             left = value;
@@ -123,12 +106,6 @@ namespace lilMCR.BodyStudio
             right = (float.IsNaN(right) || float.IsInfinity(right) || right <= 0f) ? 1f : Mathf.Clamp(right, min, max);
             if (bothUninitialized) syncLR = true;
             if (syncLR) right = left;
-        }
-
-        public static bool ApproximatelyEqual(SymmetricFloat a, SymmetricFloat b, float eps = 1e-4f)
-        {
-            return Mathf.Abs(a.EffectiveLeft - b.EffectiveLeft) <= eps
-                && Mathf.Abs(a.EffectiveRight - b.EffectiveRight) <= eps;
         }
     }
 
@@ -1490,7 +1467,6 @@ namespace lilMCR.BodyStudio
         public static bool ClothPreviewEnabled => s_livePreviewEnabled && s_clothPreviewEnabled;
         public static bool IsPosePreviewActive => s_posePreviewActive;
         public static bool IsInteractiveDrag => s_interactiveDrag;
-        public static int ActiveComponentId => s_activeComponentId;
         public static int Revision => s_revision;
         public static int TopologyRevision => s_topologyRevision;
         public static GameObject DraftAvatarRoot => s_draftAvatarRoot;

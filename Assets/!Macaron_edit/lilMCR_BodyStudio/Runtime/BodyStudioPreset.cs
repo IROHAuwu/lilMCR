@@ -55,17 +55,6 @@ namespace lilMCR.BodyStudio
         public const int CurrentFormatVersion = 1;
         public const string NotAPresetKey = "這份 JSON 不是單一的 Body Studio 體型預設。";
 
-        public static string ToJson(MacaronBodyStudio studio, string presetName = null, bool prettyPrint = true)
-        {
-            return ToJson(
-                studio != null ? studio.main : BodyMainParams.Default(),
-                studio != null ? studio.fine : BodyFineParams.Default(),
-                string.IsNullOrWhiteSpace(presetName)
-                    ? (studio != null && !string.IsNullOrWhiteSpace(studio.activePresetName) ? studio.activePresetName : "Custom")
-                    : presetName,
-                prettyPrint);
-        }
-
         public static string ToJson(BodyStudioDraft draft, string presetName = null, bool prettyPrint = true)
         {
             return ToJson(
@@ -131,18 +120,6 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        public static void ApplyTo(BodyStudioPresetData data, MacaronBodyStudio studio)
-        {
-            if (data == null || studio == null) return;
-            BodyMainParams m = data.main;
-            BodyFineParams f = data.fine;
-            m.Clamp();
-            f.Clamp();
-            studio.main = m;
-            studio.fine = f;
-            studio.activePresetName = data.name ?? "";
-        }
-
         public static void ApplyTo(BodyStudioPresetData data, BodyStudioDraft draft, string displayNameOverride = null)
         {
             if (data == null || draft == null) return;
@@ -155,14 +132,6 @@ namespace lilMCR.BodyStudio
             draft.activePresetName = !string.IsNullOrWhiteSpace(displayNameOverride)
                 ? displayNameOverride
                 : (data.name ?? "");
-        }
-
-        /// <summary>
-        /// Backwards-compatible accessor returning anime archetype presets.
-        /// </summary>
-        public static List<BodyStudioPresetData> GetBuiltInPresets()
-        {
-            return GetAnimeArchetypePresets();
         }
 
         /// <summary>

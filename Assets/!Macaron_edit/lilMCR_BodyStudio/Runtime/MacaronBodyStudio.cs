@@ -32,11 +32,6 @@ namespace lilMCR.BodyStudio
             activePresetName = "";
         }
 
-        public void ResetRegion(BodyStudioRegionId region)
-        {
-            BodyStudioDraft.ResetRegionParams(region, ref main, ref fine);
-        }
-
         public bool IsDefault(float eps = 1e-4f)
         {
             return main.IsDefault(eps) && fine.IsDefault(eps);
@@ -45,11 +40,6 @@ namespace lilMCR.BodyStudio
         public bool IsRegionModified(BodyStudioRegionId region, BodyStudioTab tab, float eps = 1e-4f)
         {
             return BodyStudioDraft.IsRegionModifiedParams(region, tab, in main, in fine, eps);
-        }
-
-        public string ComputePreviewHash()
-        {
-            return BodyStudioDraft.ComputePreviewHashValues(in main, in fine, cloth, protection);
         }
 
         private void OnValidate()
