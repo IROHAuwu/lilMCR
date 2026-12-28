@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -19,7 +18,6 @@ namespace lilMCR.BodyStudio
         private const string HeatmapShaderGuid = "a8d8adf1364241f7ac1df3bc8366c13c";
         private const string HeatmapShaderAssetName = "BodyStudioHeatmapPreview";
         public const string HeatmapShaderName = "Hidden/Macaron/BodyStudioHeatmapPreview";
-        public const string HeatmapEstimateLabel = "GPU Jacobi Preview Estimate";
         internal const int HeatmapUvChannel = 7;
 
         public enum HeatmapMode
@@ -221,35 +219,6 @@ namespace lilMCR.BodyStudio
             s_heatmapStrainCritThreshold = 0.35f;
             s_heatmapDepthBiasEnabled = true;
             NotifyHeatmapStateChanged();
-        }
-
-        public static void RequestHeatmapRefresh()
-        {
-            NotifyHeatmapStateChanged();
-        }
-
-        public static string GetHeatmapStatusSummary()
-        {
-            if (!HeatmapEnabled) return string.Empty;
-            HeatmapStats stats = ComputeCombinedHeatmapStats();
-            if (stats.EvaluatedRendererCount <= 0 || stats.EvaluatedVertexCount <= 0)
-                return HeatmapEstimateLabel;
-
-            string minClearMm = (stats.MinSignedClearanceMeters * 1000f).ToString("0.0", CultureInfo.InvariantCulture);
-            string maxStrainPct = (stats.MaxEdgeStrain * 100f).ToString("0.0", CultureInfo.InvariantCulture);
-            return string.Concat(
-                HeatmapEstimateLabel,
-                " | Pen: ",
-                stats.PenetrationVertexCount.ToString(CultureInfo.InvariantCulture),
-                ", Near: ",
-                stats.NearContactVertexCount.ToString(CultureInfo.InvariantCulture),
-                " (min ",
-                minClearMm,
-                " mm) | High Strain: ",
-                stats.HighStrainVertexCount.ToString(CultureInfo.InvariantCulture),
-                " (max ",
-                maxStrainPct,
-                "%)");
         }
 
         public static Shader LoadHeatmapShader()
@@ -737,19 +706,6 @@ namespace lilMCR.BodyStudio
         public BodyStudioPreviewGPU()
         {
             ActiveInstances.Add(this);
-        }
-
-        public void ClearRestCache()
-        {
-            ReleaseAllClothSets();
-            _restCache.Clear();
-            _bodyGeomCache.Clear();
-            s_skelDragCache.Clear();
-            s_rendererHeatmapStats.Clear();
-            _cachedRestBodyBvh = null;
-            _cachedRestBodyBvhKey = 0;
-            _uploadedBodyStaticSig = 0;
-            _overflowMinHashNodesByTris.Clear();
         }
 
         internal void BeginFrameBodyBatch(
