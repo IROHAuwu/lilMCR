@@ -683,7 +683,7 @@ namespace liltoon_MCR
             blueNoiseMissing = false;
         }
 
-        private sealed class BlueNoiseCachePostprocessor : AssetPostprocessor
+        internal sealed class BlueNoiseCachePostprocessor : AssetPostprocessor
         {
             private static readonly string[] TextureExtensions = { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".exr", ".tif", ".tiff" };
 
@@ -696,7 +696,7 @@ namespace liltoon_MCR
                 }
             }
 
-            private static bool HasTexturePath(string[] paths)
+            internal static bool HasTexturePath(string[] paths)
             {
                 if(paths == null) return false;
                 for(int i = 0; i < paths.Length; i++)

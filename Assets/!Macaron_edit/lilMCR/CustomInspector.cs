@@ -1096,8 +1096,6 @@ namespace lilToon
 
         private sealed class ShaderCachePostprocessor : AssetPostprocessor
         {
-            private static readonly string[] TextureExtensions = { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".exr", ".tif", ".tiff" };
-
             private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
             {
                 if(HasPathWithExtension(importedAssets, ".lilcontainer")
@@ -1108,8 +1106,8 @@ namespace lilToon
                     InvalidateShaderCache();
                     return;
                 }
-                if(HasTexturePath(importedAssets) || HasTexturePath(deletedAssets)
-                || HasTexturePath(movedAssets) || HasTexturePath(movedFromAssetPaths))
+                if(MacaronCore.BlueNoiseCachePostprocessor.HasTexturePath(importedAssets) || MacaronCore.BlueNoiseCachePostprocessor.HasTexturePath(deletedAssets)
+                || MacaronCore.BlueNoiseCachePostprocessor.HasTexturePath(movedAssets) || MacaronCore.BlueNoiseCachePostprocessor.HasTexturePath(movedFromAssetPaths))
                 {
                     housekeepingCache.Clear();
                 }
@@ -1122,21 +1120,6 @@ namespace lilToon
                 {
                     string p = paths[i];
                     if(p != null && p.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) return true;
-                }
-                return false;
-            }
-
-            private static bool HasTexturePath(string[] paths)
-            {
-                if(paths == null) return false;
-                for(int i = 0; i < paths.Length; i++)
-                {
-                    string p = paths[i];
-                    if(string.IsNullOrEmpty(p)) continue;
-                    for(int e = 0; e < TextureExtensions.Length; e++)
-                    {
-                        if(p.EndsWith(TextureExtensions[e], StringComparison.OrdinalIgnoreCase)) return true;
-                    }
                 }
                 return false;
             }
