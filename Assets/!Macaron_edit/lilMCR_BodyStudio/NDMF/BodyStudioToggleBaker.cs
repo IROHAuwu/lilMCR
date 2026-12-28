@@ -127,17 +127,19 @@ namespace lilMCR.BodyStudio
                     }
 
                     // A Modular Avatar version that moves the curves itself has left nothing to do.
+                    var curves = new CurveBatch();
                     foreach (var (path, scale, byState) in proxies)
                     {
                         if (!animated.Contains(path))
-                            SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", Vector3.Scale(scale, byState[kv.Key]));
+                            curves.AddVector3Constant(path, typeof(Transform), "m_LocalScale", Vector3.Scale(scale, byState[kv.Key]));
                     }
 
                     foreach (EditorCurveBinding b in bindings)
                     {
                         if (b.type == tScaleAdj && AnimationUtility.GetAnimatedObject(avatarRoot, b) == null)
-                            AnimationUtility.SetEditorCurve(clip, b, null);
+                            curves.Add(b, null);
                     }
+                    curves.Apply(clip);
                 }
             }
         }
@@ -160,6 +162,9 @@ namespace lilMCR.BodyStudio
             Dictionary<int, List<AnimationClip>> clipsByStateIndex = CollectStateClips(ctx, state);
 
             Transform avatarTf = ctx.AvatarRootTransform;
+            var curvesByState = new CurveBatch[state.StateCount];
+            for (int s = 0; s < curvesByState.Length; s++)
+                curvesByState[s] = new CurveBatch();
             for (int c = 0; c < clothShapes.Count; c++)
             {
                 ClothFitBlendShapeResult shape = clothShapes[c];
@@ -178,18 +183,21 @@ namespace lilMCR.BodyStudio
 
                 for (int s = 0; s < state.StateCount; s++)
                 {
-                    if (!clipsByStateIndex.TryGetValue(s, out List<AnimationClip> clips)) continue;
-
                     float weight = state.IsBinary
                         ? (s == 1 ? 100f : 0f)
                         : (s == shape.PresetIndex ? 100f : 0f);
 
-                    AnimationCurve curve = ConstantCurve(weight);
-                    for (int k = 0; k < clips.Count; k++)
-                    {
-                        if (clips[k] != null)
-                            AnimationUtility.SetEditorCurve(clips[k], binding, curve);
-                    }
+                    curvesByState[s].Add(binding, ConstantCurve(weight));
+                }
+            }
+
+            for (int s = 0; s < curvesByState.Length; s++)
+            {
+                if (!clipsByStateIndex.TryGetValue(s, out List<AnimationClip> clips)) continue;
+                for (int k = 0; k < clips.Count; k++)
+                {
+                    if (clips[k] != null)
+                        curvesByState[s].Apply(clips[k]);
                 }
             }
         }
@@ -405,6 +413,7 @@ namespace lilMCR.BodyStudio
             {
                 var clip = new AnimationClip { name = ClipPrefix + s };
                 var dict = perStateTargets[s];
+                var curves = new CurveBatch();
 
                 foreach (Transform b in animatedIsolated)
                 {
@@ -417,7 +426,7 @@ namespace lilMCR.BodyStudio
                     byState[s] = delta;
                     Vector3 finalS = Vector3.Scale(baseS, delta);
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
-                    SetVector3ConstantCurves(clip, path, tScaleAdj, "m_Scale", finalS);
+                    curves.AddVector3Constant(path, tScaleAdj, "m_Scale", finalS);
                 }
 
                 foreach (Transform b in animatedPropScale)
@@ -440,7 +449,7 @@ namespace lilMCR.BodyStudio
                     }
                     Vector3 finalS = Vector3.Scale(baseS, delta);
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
-                    SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", finalS);
+                    curves.AddVector3Constant(path, typeof(Transform), "m_LocalScale", finalS);
                 }
 
                 foreach (Transform b in animatedPosition)
@@ -449,9 +458,10 @@ namespace lilMCR.BodyStudio
                     Vector3 deltaP = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.LocalPositionDelta : Vector3.zero;
                     Vector3 finalP = baseP + deltaP;
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
-                    SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalPosition", finalP);
+                    curves.AddVector3Constant(path, typeof(Transform), "m_LocalPosition", finalP);
                 }
 
+                curves.Apply(clip);
                 ctx.AssetSaver.SaveAsset(clip);
                 bakeState.StateClips[s] = clip;
 
@@ -556,16 +566,29 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static void SetVector3ConstantCurves(
-            AnimationClip clip,
-            string path,
-            Type targetType,
-            string propertyPrefix,
-            Vector3 value)
+        // SetEditorCurve rebuilds the whole clip after every curve, SetEditorCurves once.
+        private sealed class CurveBatch
         {
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".x"), ConstantCurve(value.x));
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".y"), ConstantCurve(value.y));
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".z"), ConstantCurve(value.z));
+            private readonly List<EditorCurveBinding> _bindings = new List<EditorCurveBinding>();
+            private readonly List<AnimationCurve> _curves = new List<AnimationCurve>();
+
+            public void Add(EditorCurveBinding binding, AnimationCurve curve)
+            {
+                _bindings.Add(binding);
+                _curves.Add(curve);
+            }
+
+            public void AddVector3Constant(string path, Type targetType, string propertyPrefix, Vector3 value)
+            {
+                Add(EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".x"), ConstantCurve(value.x));
+                Add(EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".y"), ConstantCurve(value.y));
+                Add(EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".z"), ConstantCurve(value.z));
+            }
+
+            public void Apply(AnimationClip clip)
+            {
+                if (_bindings.Count > 0) AnimationUtility.SetEditorCurves(clip, _bindings.ToArray(), _curves.ToArray());
+            }
         }
 
         private static AnimationCurve ConstantCurve(float value)
