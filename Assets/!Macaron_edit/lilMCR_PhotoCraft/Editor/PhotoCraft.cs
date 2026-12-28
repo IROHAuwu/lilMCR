@@ -252,8 +252,8 @@ namespace Chromaloom
             g.dirty=true;
             RefreshCanvas(c,g.original);Preview(g);
         }
-        void Add(Group g,Channel c,bool paint){
-            focus=new Edit{paint=paint,title=(paint?L("繪製 ","描画 "):L("調整 ","調整 "))+(c.edits.Count+1)};
+        void Add(Group g,Channel c){
+            focus=new Edit{paint=true,title=L("繪製 ","描画 ")+(c.edits.Count+1)};
             var created=focus;c.edits.Add(created);
             Run(()=>UpdateLayer(g,c));
             RememberMaterialLayer(g,c,created,c.edits.Count-1,false);

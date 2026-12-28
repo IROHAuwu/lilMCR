@@ -64,7 +64,7 @@ namespace Chromaloom
         int tool;
         Texture2D atlas,liquifyPointer;
         float zoom=1,split=.43f;
-        Vector2 pan,anchor,layerScroll;
+        Vector2 pan,layerScroll;
         Vector4 region=new Vector4(0,0,1,1);
         bool selecting, dryStroke;
         int canvasGestureControl;
@@ -177,15 +177,14 @@ namespace Chromaloom
             return next==percent?value:next*.01f;
         }
 
-        void ChangeTool(Group g,Channel c,int i){
+        void ChangeTool(Channel c,int i){
             if(compare)return;
-            if(i==6||i==7)return;
             if(i!=MoveTool)EndLayerTransform(true);if(i!=LiquifyTool)ReleaseLiquify();brushEyedropper=false;tool=i;
             if(frameMode!=1&&!IsPsdWorkspace(c))frameMode=0;
             scroll=Vector2.zero;Repaint();
         }
-        void NewLayer(Group g,Channel c,bool ink){
-            Add(g,c,ink);if(!ink)focus.region=region;tool=ink?4:0;frameMode=0;scroll=layerScroll=Vector2.zero;
+        void NewLayer(Group g,Channel c){
+            Add(g,c);tool=4;frameMode=0;scroll=layerScroll=Vector2.zero;
         }
         void OnGUI(){
             wantsMouseMove=true;
@@ -261,8 +260,8 @@ namespace Chromaloom
                 if(moveDrag==null&&!HandleCanvasHistory(g,c,ev)&&!HandleClipboard(g,c,ev)&&ev.type==EventType.KeyDown&&!EditorGUIUtility.editingTextField&&!compare){
                     int key=Array.IndexOf(ShortcutKeys,ev.keyCode);
                     if(ev.control&&ev.keyCode==KeyCode.S&&IsPsdWorkspace(c)){Run(()=>ExportPSD(c));ev.Use();}
-                    else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&ev.keyCode==KeyCode.W){SelectMagicWand();Run(()=>ChangeTool(g,c,2));ev.Use();}
-                    else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&key>=0){if(key==3)ToggleBrushEyedropper();else if(key==2){SelectionShortcut(false,ev.shift);Run(()=>ChangeTool(g,c,2));}else if(key==6){SelectionShortcut(true,ev.shift&&tool==2);Run(()=>ChangeTool(g,c,2));}else if(key!=7)Run(()=>ChangeTool(g,c,key));ev.Use();}
+                    else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&ev.keyCode==KeyCode.W){SelectMagicWand();Run(()=>ChangeTool(c,2));ev.Use();}
+                    else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&key>=0){if(key==3)ToggleBrushEyedropper();else if(key==2){SelectionShortcut(false,ev.shift);Run(()=>ChangeTool(c,2));}else if(key==6){SelectionShortcut(true,ev.shift&&tool==2);Run(()=>ChangeTool(c,2));}else if(key!=7)Run(()=>ChangeTool(c,key));ev.Use();}
                     else if(ev.keyCode==KeyCode.Escape){
                         if(liquifyControl!=0){FinishLiquifyGesture();ev.Use();return;}
                         if(selectionControl!=0||selectionTrack.Count>0){CancelSelectionGesture();ev.Use();Repaint();return;}
@@ -294,8 +293,8 @@ namespace Chromaloom
                 var toolLabels=tools;
                 for(int slot=0;slot<ToolOrder.Length;slot++){
                     int i=ToolOrder[slot];
-                    var rr=wide?R(4,43+slot*33+(slot>3?6:0)+(slot>6?6:0),30,30):R(4+slot*(w-8)/ToolOrder.Length,cy-29,(w-8)/ToolOrder.Length-2,27);
-                    if(Btn(rr,glyph[i],toolLabels[i],tool==i))Run(()=>ChangeTool(g,c,i));
+                    var rr=wide?R(4,43+slot*33+(slot>3?6:0),30,30):R(4+slot*(w-8)/ToolOrder.Length,cy-29,(w-8)/ToolOrder.Length-2,27);
+                    if(Btn(rr,glyph[i],toolLabels[i],tool==i))Run(()=>ChangeTool(c,i));
                 }
                 if(bar>0)Options(g,c,R(left,cy,cw,bar));
                 var canvas=R(left,cy+bar,cw,chgt-21-bar);
@@ -439,22 +438,19 @@ namespace Chromaloom
                     if(tool!=4&&tool!=5)return;
                     GUI.FocusControl(null);EditorGUIUtility.editingTextField=false;
                     GUIUtility.hotControl=canvasGestureControl=id;
-                    selecting=true;anchor=mp;from=uv;
-                    dryStroke=tool!=2&&(CurrentBrushOpacity<=0||brushFlow<=0);
+                    selecting=true;from=uv;
+                    dryStroke=CurrentBrushOpacity<=0||brushFlow<=0;
                     if(dryStroke){ev.Use();Repaint();return;}
-                    if(tool!=2){
-
-                        paintingPSD=IsPsdWorkspace(c);
-                        if(paintingPSD){
-                            if(!PsdIndex.CanPaint(c.psd.active)){message=L("請選擇可見、未鎖定的 PSD 像素層","表示中でロックされていないPSDのピクセルレイヤーを選択してください。");selecting=false;GUIUtility.hotControl=0;ev.Use();return;}
-                            Run(()=>BeginPsdBrushStroke(g,c,tool==5||brushBlend==3));
-                            if(failed){selecting=false;GUIUtility.hotControl=0;ev.Use();return;}
-                        }else{
-                        if(focus==null||!focus.paint||!focus.enabled)NewLayer(g,c,true);
-                        if(focus==null)return;
-                        Run(()=>{c.Canvas(focus);BeginStrokeHistory(c,focus.canvas,focus);InitStrokeBrush();});
+                    paintingPSD=IsPsdWorkspace(c);
+                    if(paintingPSD){
+                        if(!PsdIndex.CanPaint(c.psd.active)){message=L("請選擇可見、未鎖定的 PSD 像素層","表示中でロックされていないPSDのピクセルレイヤーを選択してください。");selecting=false;GUIUtility.hotControl=0;ev.Use();return;}
+                        Run(()=>BeginPsdBrushStroke(g,c,tool==5||brushBlend==3));
                         if(failed){selecting=false;GUIUtility.hotControl=0;ev.Use();return;}
-                        }
+                    }else{
+                    if(focus==null||!focus.paint||!focus.enabled)NewLayer(g,c);
+                    if(focus==null)return;
+                    Run(()=>{c.Canvas(focus);BeginStrokeHistory(c,focus.canvas,focus);InitStrokeBrush();});
+                    if(failed){selecting=false;GUIUtility.hotControl=0;ev.Use();return;}
                     }
                 }
                 if(canvasGestureControl==0||GUIUtility.hotControl!=canvasGestureControl||!selecting||(!down&&ev.type!=EventType.MouseDrag))return;
@@ -516,7 +512,7 @@ namespace Chromaloom
             levels=new PhotoLevels(range,mid);
         }
 
-        void OpenSelectedGrade(Channel c)
+        void OpenSelectedGrade()
         {
             // Opening Levels is a view action. Do not add a layer or reset focus,
             // adjustment parameters, render state, selection region or history.
@@ -540,7 +536,7 @@ namespace Chromaloom
             {
                 c.edits.Insert(Mathf.Clamp(index,0,c.edits.Count),e);
                 focus=e;attached=true;showOriginalLayerTone=false;
-                OpenSelectedGrade(c);
+                OpenSelectedGrade();
             }
             if(!RememberLayout(c,()=>{
                 if(attached){
@@ -697,7 +693,7 @@ namespace Chromaloom
             Label(R(r.x+9,r.y,w-102,29),L("主色 ","メイン ")+(c.number+1)+L("   /   圖層","   /   レイヤー"),text,11,true);
             using(new EditorGUI.DisabledScope(!c.input)){
                 if(Btn(R(r.xMax-90,r.y+1,26,26),8,L("新增色調校正＋色階圖層","色調補正＋レベル補正レイヤーを追加")))Run(()=>AddCombinedGradeLayer(g,c));
-                if(Btn(R(r.xMax-62,r.y+1,26,26),4,L("新增繪製圖層","描画レイヤーを追加")))Run(()=>NewLayer(g,c,true));
+                if(Btn(R(r.xMax-62,r.y+1,26,26),4,L("新增繪製圖層","描画レイヤーを追加")))Run(()=>NewLayer(g,c));
                 if(Btn(R(r.xMax-34,r.y+1,26,26),15,L("刪除目前圖層","選択中のレイヤーを削除"))&&focus!=null&&EditorUtility.DisplayDialog(L("刪除圖層","レイヤーを削除"),focus.title,L("刪除","削除"),L("取消","キャンセル"))){
                     Run(()=>DeleteMaterialLayer(g,c,focus));
                 }

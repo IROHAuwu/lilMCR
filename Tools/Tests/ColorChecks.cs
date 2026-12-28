@@ -764,7 +764,7 @@ public static class ColorChecks
         var r = Cube(Mat("Region", Png("region.png"))); var w = Photo(r);
         try
         {
-            var g = Groups(w)[0]; Set(w, "region", new Vector4(.25f, .25f, .5f, .5f)); Call(w.GetType(), w, "NewLayer", g, ((Array)Get(g, "channels")).GetValue(0), true);
+            var g = Groups(w)[0]; Set(w, "region", new Vector4(.25f, .25f, .5f, .5f)); Call(w.GetType(), w, "NewLayer", g, ((Array)Get(g, "channels")).GetValue(0));
             var focus = Get(w, "focus"); Check("photo paint layer is not clipped", (Vector4)Get(focus, "region") == new Vector4(0, 0, 1, 1), "region=" + Get(focus, "region"));
         }
         finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }

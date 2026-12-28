@@ -44,7 +44,6 @@ internal sealed partial class PsdIndex {
         public bool Closed=>section==2;
         public bool raster=>!folder&&!special&&!grade&&hueOffset<0&&!ramp&&w>0&&h>0;
         public bool locked= false;
-        public long size=>planes.FirstOrDefault(p=>p.id==-1)?.len??0;
         public void Release(){
             foreach(var t in new Texture[]{pixels,mask,ramp,paint})if(t)Object.DestroyImmediate(t);
         }
