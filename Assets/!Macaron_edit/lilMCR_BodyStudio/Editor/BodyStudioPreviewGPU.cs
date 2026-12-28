@@ -512,7 +512,6 @@ namespace lilMCR.BodyStudio
         private sealed class ClothStaticGpuSet
         {
             public ComputeBuffer RestVerts;
-            public ComputeBuffer RestNormals;
             public ComputeBuffer RawRestVerts;
             public ComputeBuffer RawRestNormals;
             public ComputeBuffer BoneIndices;
@@ -532,7 +531,6 @@ namespace lilMCR.BodyStudio
             {
                 int clothVc = rest.ClothVertCount;
                 return HasCapacity(RestVerts, clothVc)
-                    && HasCapacity(RestNormals, clothVc)
                     && HasCapacity(RawRestVerts, clothVc)
                     && HasCapacity(RawRestNormals, clothVc)
                     && HasCapacity(BoneIndices, clothVc)
@@ -547,7 +545,6 @@ namespace lilMCR.BodyStudio
             public void Release()
             {
                 ReleaseBuffer(ref RestVerts);
-                ReleaseBuffer(ref RestNormals);
                 ReleaseBuffer(ref RawRestVerts);
                 ReleaseBuffer(ref RawRestNormals);
                 ReleaseBuffer(ref BoneIndices);
@@ -600,7 +597,6 @@ namespace lilMCR.BodyStudio
             {
                 int clothVc = rest.ClothVertCount;
                 EnsureBuffer(ref buffers.RestVerts, clothVc, 16);
-                EnsureBuffer(ref buffers.RestNormals, clothVc, 16);
                 EnsureBuffer(ref buffers.RawRestVerts, clothVc, 16);
                 EnsureBuffer(ref buffers.RawRestNormals, clothVc, 16);
                 EnsureBuffer(ref buffers.BoneIndices, clothVc, 16);
@@ -612,7 +608,6 @@ namespace lilMCR.BodyStudio
                 EnsureBuffer(ref buffers.VertStiff, clothVc, 4);
 
                 buffers.RestVerts.SetData(rest.ClothVerts4);
-                buffers.RestNormals.SetData(rest.ClothNorms4);
                 buffers.RawRestVerts.SetData(rest.ClothLiveVerts4);
                 buffers.RawRestNormals.SetData(rest.ClothLiveNorms4);
                 buffers.BoneWeights.SetData(rest.BoneWeights);
@@ -671,9 +666,7 @@ namespace lilMCR.BodyStudio
             public Vector3[] ActiveDeltaPos;
             public Vector3[] ActiveDeltaNrm;
             public Vector3[] RestPos;
-            public Vector3[] RestNormals;
             public Vector4[] ClothVerts4;
-            public Vector4[] ClothNorms4;
             public Vector4[] ClothLiveVerts4;
             public Vector4[] ClothLiveNorms4;
             public Vector4[] BoneIndices;
@@ -1318,16 +1311,14 @@ namespace lilMCR.BodyStudio
                 weightSource);
 
             Vector3[] restPos;
-            Vector3[] restNrm;
             if (respectShapes)
             {
                 restPos = liveRestPos;
-                restNrm = liveRestNrm;
             }
             else
             {
                 BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
-                    targetRenderer, sourceMesh, false, out restPos, out restNrm, weightSource);
+                    targetRenderer, sourceMesh, false, out restPos, out _, weightSource);
             }
             int vc = restPos.Length;
             BodyStudioMeshEval.PackTop4Weights(sourceMesh, vc, out Vector4[] bi, out Vector4[] bw);
@@ -1385,15 +1376,12 @@ namespace lilMCR.BodyStudio
             }
 
             var clothVerts4 = new Vector4[vc];
-            var clothNorms4 = new Vector4[vc];
             var clothLiveVerts4 = new Vector4[vc];
             var clothLiveNorms4 = new Vector4[vc];
             for (int i = 0; i < vc; i++)
             {
                 Vector3 p = restPos[i];
-                Vector3 n = restNrm[i];
                 clothVerts4[i] = new Vector4(p.x, p.y, p.z, 1f);
-                clothNorms4[i] = new Vector4(n.x, n.y, n.z, 0f);
                 Vector3 lp = liveRestPos[i];
                 Vector3 ln = liveRestNrm[i];
                 clothLiveVerts4[i] = new Vector4(lp.x, lp.y, lp.z, 1f);
@@ -1409,9 +1397,7 @@ namespace lilMCR.BodyStudio
                 ActiveDeltaPos = activeDeltaPos,
                 ActiveDeltaNrm = activeDeltaNrm,
                 RestPos = restPos,
-                RestNormals = restNrm,
                 ClothVerts4 = clothVerts4,
-                ClothNorms4 = clothNorms4,
                 ClothLiveVerts4 = clothLiveVerts4,
                 ClothLiveNorms4 = clothLiveNorms4,
                 BoneIndices = bi,
