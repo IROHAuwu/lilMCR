@@ -1203,15 +1203,25 @@ namespace LilMCR.MaskGenerator
                         if(x >= expand) temp[y * size + x - expand] = sum > 0;
                     }
                 }
-                for(int x = 0; x < size; x++)
+                // All columns together, row by row: walking down single columns misses the cache on every pixel.
+                var sums = new int[size];
+                for(int y = first; y < size + expand; y++)
                 {
-                    int sum = 0;
-                    for(int y = first; y < size + expand; y++)
+                    if(wrap || y < size)
                     {
-                        if((wrap || y < size) && temp[Wrap(y, size) * size + x]) sum++;
-                        int remove = y - 2 * expand - 1;
-                        if(remove >= first && temp[Wrap(remove, size) * size + x]) sum--;
-                        if(y >= expand) black[(y - expand) * size + x] = sum > 0;
+                        int row = Wrap(y, size) * size;
+                        for(int x = 0; x < size; x++) if(temp[row + x]) sums[x]++;
+                    }
+                    int remove = y - 2 * expand - 1;
+                    if(remove >= first)
+                    {
+                        int row = Wrap(remove, size) * size;
+                        for(int x = 0; x < size; x++) if(temp[row + x]) sums[x]--;
+                    }
+                    if(y >= expand)
+                    {
+                        int row = (y - expand) * size;
+                        for(int x = 0; x < size; x++) black[row + x] = sums[x] > 0;
                     }
                 }
             }
