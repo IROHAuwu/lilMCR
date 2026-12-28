@@ -28,7 +28,6 @@ namespace lilMCR.SoftPhysics
         static int At(int side, int up, int front) { return (side * Cells + up) * Cells + front; }
 
         public float Distance(bool right, float up, float front) { return Read(distance, right, up, front); }
-        public float Share(bool right, float up, float front) { return Read(share, right, up, front); }
         /// <summary>0: clothes or skin reach from one side to the other in front. 1: a valley, whose walls press on each other.</summary>
         public float OpenAt(bool right, float up, float front) { return Read(open, right, up, front); }
 
