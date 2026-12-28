@@ -365,6 +365,9 @@ namespace lilMCR.EdgeFade
                 if (a > b) (a, b) = (b, a);
                 return !seen.Add((a, b, c));
             }
+            // Only an edge between two vertices of the selection is looked up below.
+            var part = new bool[weld.Length];
+            foreach (int ti in selected) for (int k = 0; k < 3; k++) part[weld[tris[ti * 3 + k]]] = true;
             var use = new Dictionary<long, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
@@ -372,7 +375,9 @@ namespace lilMCR.EdgeFade
                 var tt = mesh.GetTriangles(s);
                 for (int i = 0; i + 2 < tt.Length; i += 3)
                 {
-                    if (Repeated(weld[tt[i]], weld[tt[i + 1]], weld[tt[i + 2]])) continue;
+                    int near = 0;
+                    for (int k = 0; k < 3; k++) if (part[weld[tt[i + k]]]) near++;
+                    if (near < 2 || Repeated(weld[tt[i]], weld[tt[i + 1]], weld[tt[i + 2]])) continue;
                     for (int k = 0; k < 3; k++)
                     {
                         int a = weld[tt[i + k]], b = weld[tt[i + (k + 1) % 3]];
