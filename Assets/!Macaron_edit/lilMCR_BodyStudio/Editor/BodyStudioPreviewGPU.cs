@@ -1334,7 +1334,7 @@ namespace lilMCR.BodyStudio
             for (int w = 0; w < weldRestWorld.Length; w++) weldRestWorld[w] = clothRestWorld[graph.WeldToVerts[w][0]];
 
             var origClearance = new float[vc];
-            if (bodyInputs.Count > 0)
+            if (bodyInputs.Count > 0 && vc > 0)    // Partitioner.Create throws for an empty range (unreadable mesh)
             {
                 long bvhKey = ((long)(uint)bodySig << 32) | (uint)ComputeBodyPrePoseHash(bodyInputs);
                 if (_cachedRestBodyBvh == null || _cachedRestBodyBvhKey != bvhKey)
@@ -1355,12 +1355,16 @@ namespace lilMCR.BodyStudio
                 float restEps = Mathf.Max(1e-4f, settings != null ? settings.epsilonMin : 0.0015f);
                 float maxRestDist = Mathf.Max(0.12f, (settings != null ? settings.dCap : 0.025f) * 3.0f);
                 float maxRestDistSq = maxRestDist * maxRestDist;
-                int[] stack = new int[64];
-                for (int v = 0; v < vc; v++)
+                var ranges = System.Collections.Concurrent.Partitioner.Create(0, vc, Math.Max(512, vc / (Environment.ProcessorCount * 2)));
+                System.Threading.Tasks.Parallel.ForEach(ranges, range =>
                 {
-                    bool hit = restBvh.QueryClosest(clothRestWorld[v], maxRestDistSq, out float dOrig, out _, out _, stack);
-                    origClearance[v] = hit ? dOrig : restEps;
-                }
+                    int[] stack = new int[64];
+                    for (int v = range.Item1; v < range.Item2; v++)
+                    {
+                        bool hit = restBvh.QueryClosest(clothRestWorld[v], maxRestDistSq, out float dOrig, out _, out _, stack);
+                        origClearance[v] = hit ? dOrig : restEps;
+                    }
+                });
             }
             else
             {
