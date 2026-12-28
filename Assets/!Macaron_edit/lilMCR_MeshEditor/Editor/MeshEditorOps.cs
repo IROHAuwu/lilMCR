@@ -28,12 +28,6 @@ namespace liltoon_MCR.MeshEditor
         public string Message;
         public string SavedAssetPath;
         public GameObject CreatedObject;
-        public int RemappedBones;
-        public int CreatedBones;
-        public int MirroredPhysBones;
-        public int LinkedPhysBones;
-        public int CopiedBones;
-        public int CopiedPhysBones;
     }
 
     /// <summary>
@@ -137,16 +131,6 @@ namespace liltoon_MCR.MeshEditor
                 return mf != null ? mf.sharedMesh : null;
             }
             return null;
-        }
-
-        public static void SetSharedMesh(Renderer r, Mesh m)
-        {
-            if (r is SkinnedMeshRenderer smr) smr.sharedMesh = m;
-            else if (r is MeshRenderer)
-            {
-                var mf = r.GetComponent<MeshFilter>();
-                if (mf != null) mf.sharedMesh = m;
-            }
         }
 
         public static bool TryFindOriginalMesh(
@@ -378,7 +362,6 @@ namespace liltoon_MCR.MeshEditor
             {
                 Ok = true,
                 SavedAssetPath = assetPath,
-                LinkedPhysBones = linkedPb,
                 Message = MT.F("已刪除 {0} 個三角面，剩餘 {1} 個；骨骼與 {2} 個 PhysBone 綁定保持完整。（可用 Ctrl+Z 復原）", selCount, remainTris, linkedPb),
             };
         }
@@ -482,7 +465,6 @@ namespace liltoon_MCR.MeshEditor
                 Ok = true,
                 SavedAssetPath = detAssetPath,
                 CreatedObject = detachedGo,
-                LinkedPhysBones = linkedPb,
                 Message = MT.F("已獨立 {0} 個三角面至「{1}」，原物件保留 {2} 個；骨骼與 {3} 個 PhysBone 連動完整。（可用 Ctrl+Z 復原）",
                     selCount, detachedGo.name, remainTris, linkedPb),
             };
@@ -566,7 +548,6 @@ namespace liltoon_MCR.MeshEditor
             {
                 Ok = true,
                 SavedAssetPath = assetPath,
-                LinkedPhysBones = linkedPb,
                 Message = MT.F("已翻轉 {0} 個三角面法線（邊界頂點已自動拆離、{1}；骨骼／形態鍵／{2} 個 PhysBone 完整保留）。",
                     selCount, modeStr, linkedPb),
             };
@@ -872,8 +853,6 @@ namespace liltoon_MCR.MeshEditor
                 Ok = true,
                 SavedAssetPath = detAssetPath,
                 CreatedObject = container,
-                CopiedBones = map.Count,
-                CopiedPhysBones = copiedPb,
                 Message = msg,
             };
         }
@@ -1159,9 +1138,6 @@ namespace liltoon_MCR.MeshEditor
                     Ok = true,
                     SavedAssetPath = assetPath,
                     CreatedObject = createdGo,
-                    RemappedBones = remappedBoneCount,
-                    CreatedBones = createdBoneCount,
-                    MirroredPhysBones = mirroredPhysBoneCount,
                     Message = MT.F("已左右鏡像 {0} 個三角面（對應 {1} 根骨骼、新建 {2} 根對稱骨骼、鏡像 {3} 個 PhysBone）。",
                         selCount, remappedBoneCount, createdBoneCount, mirroredPhysBoneCount),
                 };
@@ -1231,9 +1207,6 @@ namespace liltoon_MCR.MeshEditor
                 {
                     Ok = true,
                     SavedAssetPath = assetPath,
-                    RemappedBones = remappedBoneCount,
-                    CreatedBones = createdBoneCount,
-                    MirroredPhysBones = mirroredPhysBoneCount,
                     Message = MT.F("已左右鏡像 {0} 個三角面（對應 {1} 根骨骼、新建 {2} 根對稱骨骼、鏡像 {3} 個 PhysBone）。",
                         selCount, remappedBoneCount, createdBoneCount, mirroredPhysBoneCount),
                 };
