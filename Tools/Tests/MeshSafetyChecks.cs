@@ -323,7 +323,6 @@ public static class MeshSafetyChecks
     static void AttributesSmall() => Attributes(24, 30, 150);
     static void AttributesLarge() => Attributes(270, 30, 40000);
 
-    static string Key(Vector3 p) => Mathf.RoundToInt(p.x * 5000) + "," + Mathf.RoundToInt(p.y * 5000) + "," + Mathf.RoundToInt(p.z * 5000);
     static Vector3[] World(SkinnedMeshRenderer r) { var b = new Mesh(); r.BakeMesh(b, true); return b.vertices.Select(p => r.transform.TransformPoint(p)).ToArray(); }
 
     static void MirrorCheck(bool detach)

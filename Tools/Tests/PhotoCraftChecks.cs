@@ -18,7 +18,6 @@ public static class PhotoCraftChecks
 {
     const BindingFlags All = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     static readonly Type Doc = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Chromaloom.PsdIndex")).First(t => t != null);
-    static readonly Type RowType = Doc.GetNestedType("Row", All);
     static readonly MethodInfo ComposeMethod = Doc.GetMethod("Compose", All);
     static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
     static object Get(object o, string name) => o.GetType().GetField(name, All).GetValue(o);

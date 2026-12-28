@@ -59,8 +59,6 @@ def arc(x, y, r, a0, a1, neg=False):
         c.new_sub_path()
         (c.arc_negative if neg else c.arc)(x, y, r, a0, a1)
     return f
-def path(fn):
-    return fn
 
 icons = {}
 def icon(f): icons[f.__name__] = f; return f

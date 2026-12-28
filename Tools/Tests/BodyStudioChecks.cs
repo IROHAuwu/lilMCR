@@ -387,15 +387,6 @@ public static class BodyStudioChecks
         Require(rev == BodyStudioPreviewState.TopologyRevision, "unchanged hierarchy invalidates the preview");
     }
 
-    static void DeletePresetDefault()
-    {
-        var d = BodyStudioDraft.Default();
-        d.toggle.presets = new[] { "A", "B", "C", "D" }.Select(n => new BodyTogglePresetEntry { name = n }).ToList();
-        d.toggle.mode = BodyToggleMode.MultiPreset; d.toggle.defaultPresetIndex = 2;
-        d.toggle.presets.RemoveAt(0); d.Clamp();   // the lambda of the delete button + MutateDraft's Clamp
-        Debug.Log("BODY INFO default was C, after deleting A it is " + d.toggle.presets[d.toggle.defaultPresetIndex].name);
-    }
-
     static void InactiveStudioBuild() { StudioOff(() => studio.gameObject.SetActive(false)); }
     static void DisabledStudioBuild() { StudioOff(() => studio.enabled = false); }
     static void StudioOff(Action off)
@@ -1678,7 +1669,7 @@ public static class BodyStudioChecks
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0, passed = 0;
         foreach (var test in new Action[] { IconBinary, IconPresets, IconBuild, UndoAfterReopen, InspectorReset, InspectorResetDirty, InspectorGuards, StudioDeleted,
-            ApplyUndoRedo, PrefabRevert, RenamedOutfitBone, ReorderedBones, DeletePresetDefault, InactiveStudioBuild, DisabledStudioBuild, MissingBoneBuild })
+            ApplyUndoRedo, PrefabRevert, RenamedOutfitBone, ReorderedBones, InactiveStudioBuild, DisabledStudioBuild, MissingBoneBuild })
         {
             try { test(); Debug.Log("BODY PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("BODY FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
