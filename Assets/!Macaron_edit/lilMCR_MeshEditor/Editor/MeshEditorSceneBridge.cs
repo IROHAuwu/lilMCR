@@ -16,6 +16,10 @@ namespace liltoon_MCR.MeshEditor
         private Vector3[] worldVerts;
         private int[] slotIndices;
         private Bounds worldBounds;
+        // Bounds of every 64 triangles in a row, so that a ray only looks at the few it can hit.
+        private const int BlockSize = 64;
+        private Vector3[] blockMin, blockMax;
+        private bool blocksDirty = true;
         private Mesh bakeTempMesh;
         private List<Vector3> bakedVertsScratch;
         private Renderer lastBakeTarget;
@@ -154,6 +158,7 @@ namespace liltoon_MCR.MeshEditor
                 for (int i = 0; i < vCount; i++) worldVerts[i] = l2w.MultiplyPoint3x4(bakedVertsScratch[i]);
             }
 
+            blocksDirty = true;
             if (worldVerts.Length > 0)
             {
                 Bounds b = new Bounds(worldVerts[slotIndices[0]], Vector3.zero);
@@ -167,13 +172,57 @@ namespace liltoon_MCR.MeshEditor
             }
         }
 
+        private void BuildBlocks()
+        {
+            int triCount = slotIndices.Length / 3, blocks = (triCount + BlockSize - 1) / BlockSize;
+            if (blockMin == null || blockMin.Length != blocks) { blockMin = new Vector3[blocks]; blockMax = new Vector3[blocks]; }
+            for (int b = 0; b < blocks; b++)
+            {
+                float x0 = float.PositiveInfinity, y0 = x0, z0 = x0, x1 = float.NegativeInfinity, y1 = x1, z1 = x1;
+                for (int i = b * BlockSize * 3, end = Math.Min(i + BlockSize * 3, triCount * 3); i < end; i++)
+                {
+                    int idx = slotIndices[i];
+                    if ((uint)idx >= (uint)worldVerts.Length) continue;
+                    Vector3 v = worldVerts[idx];
+                    if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x;
+                    if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+                    if (v.z < z0) z0 = v.z; if (v.z > z1) z1 = v.z;
+                }
+                // The triangle test accepts a hit slightly outside its edges.
+                float pad = 1e-3f + 1e-3f * ((x1 - x0) + (y1 - y0) + (z1 - z0));
+                blockMin[b] = new Vector3(x0 - pad, y0 - pad, z0 - pad);
+                blockMax[b] = new Vector3(x1 + pad, y1 + pad, z1 + pad);
+            }
+            blocksDirty = false;
+        }
+
+        private static bool RayHitsBox(Vector3 o, Vector3 d, Vector3 min, Vector3 max)
+        {
+            float near = 0f, far = float.PositiveInfinity;
+            return ClipAxis(o.x, d.x, min.x, max.x, ref near, ref far)
+                && ClipAxis(o.y, d.y, min.y, max.y, ref near, ref far)
+                && ClipAxis(o.z, d.z, min.z, max.z, ref near, ref far);
+        }
+
+        private static bool ClipAxis(float o, float d, float min, float max, ref float near, ref float far)
+        {
+            if (Mathf.Abs(d) < 1e-7f) return o >= min && o <= max;
+            float a = (min - o) / d, b = (max - o) / d;
+            if (a > b) { float swap = a; a = b; b = swap; }
+            if (a > near) near = a;
+            if (b < far) far = b;
+            return near <= far;
+        }
+
         public bool PickTriangle(Ray ray, out int hitTriIndex)
         {
             hitTriIndex = -1;
             RefreshWorldCache();
             if (!HasValidGeometry) return false;
             if (!worldBounds.IntersectRay(ray)) return false;
+            if (blocksDirty) BuildBlocks();
 
+            Vector3 origin = ray.origin, direction = ray.direction;
             int triCount = slotIndices.Length / 3;
             float bestFrontDist = float.MaxValue;
             float bestAnyDist = float.MaxValue;
@@ -182,6 +231,7 @@ namespace liltoon_MCR.MeshEditor
 
             for (int t = 0; t < triCount; t++)
             {
+                if (t % BlockSize == 0 && !RayHitsBox(origin, direction, blockMin[t / BlockSize], blockMax[t / BlockSize])) { t += BlockSize - 1; continue; }
                 int i0 = slotIndices[t * 3];
                 int i1 = slotIndices[t * 3 + 1];
                 int i2 = slotIndices[t * 3 + 2];
