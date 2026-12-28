@@ -758,20 +758,14 @@ namespace lilMCR.BodyStudio
     {
         public bool IsValid;
         public float HeightMeters;
-        public float HeadHeightMeters;
         public float HeadRatio;
-        public float LegLengthMeters;
         public float LegRatio;
-        public float TorsoLengthMeters;
-        public float TorsoRatio;
-        public float ArmLengthMeters;
         public float ShoulderSpanMeters;
         public float ShoulderToHeightRatio;
         public float WaistWidthMeters;
         public float WaistToHeightRatio;
         public float HipWidthMeters;
         public float HipToHeightRatio;
-        public float ThighWidthMeters;
         public float ThighToHeightRatio;
         public bool HasMeasuredBodyWidths;
     }

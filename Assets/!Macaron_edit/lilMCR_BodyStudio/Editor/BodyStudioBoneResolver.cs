@@ -3361,19 +3361,10 @@ namespace lilMCR.BodyStudio
                 ? Vector3.Distance(GetPos(preWorld, map.LeftUpperArm), GetPos(preWorld, map.RightUpperArm))
                 : height * 0.21f;
 
-            float armLenL = MeasureArmChainLength(preWorld, map.LeftUpperArm, map.LeftLowerArm, map.LeftHand);
-            float armLenR = MeasureArmChainLength(preWorld, map.RightUpperArm, map.RightLowerArm, map.RightHand);
-            float armLen = (armLenL > 0f && armLenR > 0f) ? 0.5f * (armLenL + armLenR) : Mathf.Max(armLenL, armLenR);
-
             profile.IsValid = true;
             profile.HeightMeters = height;
-            profile.HeadHeightMeters = height / headRatio;
             profile.HeadRatio = headRatio;
-            profile.LegLengthMeters = legRatio * height;
             profile.LegRatio = legRatio;
-            profile.TorsoLengthMeters = torsoLen;
-            profile.TorsoRatio = torsoLen / height;
-            profile.ArmLengthMeters = armLen;
             profile.ShoulderSpanMeters = shoulderSpan;
             profile.ShoulderToHeightRatio = shoulderSpan / height;
 
@@ -3381,18 +3372,6 @@ namespace lilMCR.BodyStudio
 
             s_baselineCache[id] = (tfCount, profile);
             return profile;
-        }
-
-        private static float MeasureArmChainLength(
-            Dictionary<Transform, Matrix4x4> worldMats,
-            Transform upper,
-            Transform lower,
-            Transform hand)
-        {
-            if (upper == null || lower == null) return 0f;
-            float len = Vector3.Distance(GetPos(worldMats, upper), GetPos(worldMats, lower));
-            if (hand != null) len += Vector3.Distance(GetPos(worldMats, lower), GetPos(worldMats, hand));
-            return len;
         }
 
         private static void MeasureBodyMeshWidths(
@@ -3491,7 +3470,6 @@ namespace lilMCR.BodyStudio
                 profile.WaistToHeightRatio = waistW / height;
                 profile.HipWidthMeters = hipW;
                 profile.HipToHeightRatio = hipW / height;
-                profile.ThighWidthMeters = thighW;
                 profile.ThighToHeightRatio = thighW / height;
             }
         }
