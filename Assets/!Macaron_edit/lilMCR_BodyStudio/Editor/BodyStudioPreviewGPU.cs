@@ -495,7 +495,6 @@ namespace lilMCR.BodyStudio
         private List<BodyRefMeshData> _batchBodyInputs;
         private int _batchTotalBodyTris;
         private int _batchEffectiveMaxHashNodes;
-        private int _batchHashNodeCap;
         private float _batchCellSize;
         private float _batchMaxQueryDist;
         private float _batchDCap;
@@ -724,7 +723,6 @@ namespace lilMCR.BodyStudio
                     settings,
                     out _batchTotalBodyTris,
                     out _batchEffectiveMaxHashNodes,
-                    out _batchHashNodeCap,
                     out _batchCellSize,
                     out _batchMaxQueryDist,
                     out _batchDCap);
@@ -1490,14 +1488,12 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings,
             out int totalBodyTris,
             out int effectiveMaxHashNodes,
-            out int hashNodeCap,
             out float cellSize,
             out float maxQueryDist,
             out float dCap)
         {
             totalBodyTris = 0;
             effectiveMaxHashNodes = 0;
-            hashNodeCap = 0;
             cellSize = 0.05f;
             dCap = settings != null ? settings.dCap : 0.025f;
             maxQueryDist = Mathf.Max(dCap * 2.2f, dCap + 0.045f);
@@ -1609,7 +1605,7 @@ namespace lilMCR.BodyStudio
 
             float diag = Vector3.Distance(bMin, bMax);
             cellSize = Mathf.Clamp(Mathf.Max(diag / 36f, maxQueryDist * 0.75f), 0.045f, 0.165f);
-            int maxHashNodes = ComputeMaxHashNodes(bodyInputs, totalBodyTris, cellSize, out hashNodeCap);
+            int maxHashNodes = ComputeMaxHashNodes(bodyInputs, totalBodyTris, cellSize, out int hashNodeCap);
 
             EnsureBuffer(ref _bodyRestVerts, totalBodyVerts, 16);
             EnsureBuffer(ref _bodyRestNormals, totalBodyVerts, 16);
@@ -1681,7 +1677,6 @@ namespace lilMCR.BodyStudio
         {
             int totalBodyTris;
             int effectiveMaxHashNodes;
-            int hashNodeCap;
             float cellSize;
             float maxQueryDist;
             float dCap;
@@ -1690,7 +1685,6 @@ namespace lilMCR.BodyStudio
             {
                 totalBodyTris = _batchTotalBodyTris;
                 effectiveMaxHashNodes = _batchEffectiveMaxHashNodes;
-                hashNodeCap = _batchHashNodeCap;
                 cellSize = _batchCellSize;
                 maxQueryDist = _batchMaxQueryDist;
                 dCap = _batchDCap;
@@ -1701,7 +1695,6 @@ namespace lilMCR.BodyStudio
                 settings,
                 out totalBodyTris,
                 out effectiveMaxHashNodes,
-                out hashNodeCap,
                 out cellSize,
                 out maxQueryDist,
                 out dCap))
