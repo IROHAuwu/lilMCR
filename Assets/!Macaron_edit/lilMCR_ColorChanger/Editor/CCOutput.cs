@@ -70,7 +70,6 @@ namespace liltoon_MCR.ColorChanger
 
         public static void RemapBuildClips(
             GameObject avatar,
-            Dictionary<Material, Material> globalRemap,
             List<SlotClipRemap> slotRemaps,
             Func<UnityEngine.Object, bool> isTemporary,
             Action<UnityEngine.Object> saveAsset)
@@ -85,7 +84,7 @@ namespace liltoon_MCR.ColorChanger
                         slotLookup[(s.renderer, s.slotIndex, s.original)] = s.recolored;
                 }
             }
-            if(slotLookup.Count == 0 && (globalRemap == null || globalRemap.Count == 0)) return;
+            if(slotLookup.Count == 0) return;
 
             Transform root = avatar.transform;
             var session = new MacaronBuildClipUtility.BuildClipSession(avatar, isTemporary, saveAsset);
@@ -111,12 +110,8 @@ namespace liltoon_MCR.ColorChanger
                     {
                         Material src = keys[i].value as Material;
                         if(src == null) continue;
-                        Material replacement = null;
-                        if(!(r != null && slotLookup.TryGetValue((r, slotIndex, src), out replacement)))
-                        {
-                            if(globalRemap != null) globalRemap.TryGetValue(src, out replacement);
-                        }
-                        if(replacement != null && replacement != src)
+                        Material replacement;
+                        if(r != null && slotLookup.TryGetValue((r, slotIndex, src), out replacement) && replacement != null && replacement != src)
                         {
                             keys[i].value = replacement;
                             changed = true;

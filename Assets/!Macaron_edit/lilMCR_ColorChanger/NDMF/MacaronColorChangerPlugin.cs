@@ -11,7 +11,6 @@ namespace liltoon_MCR.ColorChanger
     {
         private sealed class ClipRemapState
         {
-            public readonly Dictionary<Material, Material> GlobalRemap = new Dictionary<Material, Material>();
             public readonly List<CCOutput.SlotClipRemap> SlotRemap = new List<CCOutput.SlotClipRemap>();
         }
 
@@ -163,10 +162,9 @@ namespace liltoon_MCR.ColorChanger
         static void RemapClips(BuildContext ctx)
         {
             ClipRemapState state = ctx.GetState<ClipRemapState>();
-            if(state.GlobalRemap.Count == 0 && state.SlotRemap.Count == 0) return;
+            if(state.SlotRemap.Count == 0) return;
             CCOutput.RemapBuildClips(
                 ctx.AvatarRootObject,
-                state.GlobalRemap,
                 state.SlotRemap,
                 obj => ctx.IsTemporaryAsset(obj),
                 obj => AddToContainer(ctx, obj));
