@@ -24,7 +24,7 @@ namespace liltoon_MCR
 
     /// <summary>
     /// Central coordinator for lilMCR live editor previews:
-    /// 1) Single canonical material/mesh tool whitelist and focus/lock suspension.
+    /// 1) Single canonical material/mesh tool whitelist and focus suspension.
     /// 2) Chained preview-material unwrapping for converters, batch tools, and builders.
     /// 3) Idempotent build-clone restoration shared by VRCSDK preprocess guards and NDMF Manual Bake.
     /// 4) Deterministic layered MaterialPropertyBlock overlays so previews never clobber one another.
@@ -55,7 +55,6 @@ namespace liltoon_MCR
         private static readonly List<MacaronLivePreviewRegistration> s_registrationList =
             new List<MacaronLivePreviewRegistration>();
         private static readonly HashSet<string> s_suspendedForTool = new HashSet<string>(StringComparer.Ordinal);
-        private static readonly HashSet<object> s_toolLocks = new HashSet<object>();
         private static bool s_suspendedBySave;
 
         // Layered MaterialPropertyBlock state (slot < 0 means whole-renderer MPB).
@@ -179,30 +178,9 @@ namespace liltoon_MCR
             s_suspendedForTool.Remove(id);
         }
 
-        /// <summary>Explicitly suspends other live previews while <paramref name="owner"/> edits materials or meshes.</summary>
-        public static void AcquireMaterialToolLock(object owner)
-        {
-            if(owner == null) return;
-            if(s_toolLocks.Add(owner)) WatchToolFocus();
-        }
-
-        public static void ReleaseMaterialToolLock(object owner)
-        {
-            if(owner == null) return;
-            if(s_toolLocks.Remove(owner)) WatchToolFocus();
-        }
-
-        /// <summary>Registers an additional tool window type name in the shared whitelist.</summary>
-        public static void RegisterMaterialToolWindow(string typeName)
-        {
-            if(!string.IsNullOrEmpty(typeName)) s_materialToolWindows.Add(typeName);
-        }
-
-        /// <summary>Returns true when a registered material/mesh editing window has focus or an explicit tool lock is held.</summary>
+        /// <summary>Returns true when a registered material/mesh editing window has focus.</summary>
         public static bool IsMaterialToolFocused(string selfWindowTypeName = null)
         {
-            PruneDeadLocks();
-            if(s_toolLocks.Count > 0) return true;
             EditorWindow focused = EditorWindow.focusedWindow;
             if(focused == null) return false;
             string name = focused.GetType().Name;
@@ -211,39 +189,11 @@ namespace liltoon_MCR
             return s_materialToolWindows.Contains(name);
         }
 
-        private static bool AllLocksOwnedByWindowType(string windowTypeName)
-        {
-            if(s_toolLocks.Count == 0 || string.IsNullOrEmpty(windowTypeName)) return false;
-            foreach(object owner in s_toolLocks)
-            {
-                if(owner == null || !string.Equals(owner.GetType().Name, windowTypeName, StringComparison.Ordinal))
-                    return false;
-            }
-            return true;
-        }
-
-        private static void PruneDeadLocks()
-        {
-            if(s_toolLocks.Count == 0) return;
-            List<object> dead = null;
-            foreach(object owner in s_toolLocks)
-            {
-                if(owner == null || (owner is UnityEngine.Object uo && uo == null))
-                {
-                    if(dead == null) dead = new List<object>();
-                    dead.Add(owner);
-                }
-            }
-            if(dead == null) return;
-            for(int i = 0; i < dead.Count; i++) s_toolLocks.Remove(dead[i]);
-        }
-
         private static void WatchToolFocus()
         {
             if(s_mpbStates.Count > 0) PruneDeadMpbTargets();
             if(s_registrationList.Count == 0) return;
 
-            PruneDeadLocks();
             bool hasAnyActive = false;
             for(int i = 0; i < s_registrationList.Count; i++)
             {
@@ -255,7 +205,6 @@ namespace liltoon_MCR
                 return;
             }
 
-            bool hasExplicitLock = s_toolLocks.Count > 0;
             EditorWindow focused = EditorWindow.focusedWindow;
             string focusedName = focused != null ? focused.GetType().Name : null;
             bool focusedIsTool = focusedName != null && s_materialToolWindows.Contains(focusedName);
@@ -269,11 +218,7 @@ namespace liltoon_MCR
                 bool isOwnWindowFocused = focusedName != null
                     && !string.IsNullOrEmpty(reg.OwnerWindowTypeName)
                     && string.Equals(focusedName, reg.OwnerWindowTypeName, StringComparison.Ordinal);
-                bool ownsAllExplicitLocks = hasExplicitLock
-                    && !string.IsNullOrEmpty(reg.OwnerWindowTypeName)
-                    && AllLocksOwnedByWindowType(reg.OwnerWindowTypeName);
-                bool shouldSuspend = (hasExplicitLock ? !ownsAllExplicitLocks : (focusedIsTool && !isOwnWindowFocused))
-                    && SafeIsActive(reg);
+                bool shouldSuspend = focusedIsTool && !isOwnWindowFocused && SafeIsActive(reg);
 
                 if(shouldSuspend)
                 {
@@ -351,7 +296,6 @@ namespace liltoon_MCR
             if(state != PlayModeStateChange.ExitingEditMode) return;
             s_suspendedForTool.Clear();
             s_suspendedBySave = false;
-            s_toolLocks.Clear();
             ClearAllPropertyBlockLayers();
             ReleaseAllNdmfAvatarExclusions();
         }
@@ -360,7 +304,6 @@ namespace liltoon_MCR
         {
             s_suspendedForTool.Clear();
             s_suspendedBySave = false;
-            s_toolLocks.Clear();
             ClearAllPropertyBlockLayers();
             ReleaseAllNdmfAvatarExclusions();
         }
