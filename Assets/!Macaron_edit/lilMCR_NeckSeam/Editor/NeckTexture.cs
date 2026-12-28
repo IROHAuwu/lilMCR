@@ -167,14 +167,7 @@ namespace liltoon_MCR.NeckSeam
             var output = new Color32[count];
             if (source != null) Array.Copy(source.Pixels, output, count);
             else for (int i = 0; i < count; i++) output[i] = new Color32(255, 255, 255, 255);
-            if (bake)
-            {
-                for (int i = 0; i < count; i++)
-                {
-                    var stored = output[i];
-                    output[i] = NeckImage.Encode(look.Apply(NeckImage.Decode(stored, linear), cov.TexelUV(i)), stored.a, linear);
-                }
-            }
+            if (bake) look.Bake(output, width, height);
             foreach (var h in cov.Hits)
             {
                 cov.Mix(gains, h, out var g);

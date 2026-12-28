@@ -107,6 +107,57 @@ namespace liltoon_MCR.NeckSeam
             return Color.LerpUnclamped(Raw(Mathf.Clamp(i, 0, Width - 1), row), Raw(Mathf.Clamp(i + 1, 0, Width - 1), row), p - i);
         }
 
+        /// <summary>Sample for every texel center of a width x height target, with the work that only depends on the row or the column done once.</summary>
+        internal sealed class Grid
+        {
+            readonly NeckImage image;
+            readonly int[] x0, x1, y0, y1;
+            readonly float[] fx, fy;
+            Color32 flat;
+            Color flatColor;
+            bool hasFlat;
+
+            internal Grid(NeckImage image, int width, int height, Vector2 scale, Vector2 offset)
+            {
+                this.image = image;
+                Axis(width, scale.x, offset.x, image.Width, image.wrapU, image.point, out x0, out x1, out fx);
+                Axis(height, scale.y, offset.y, image.Height, image.wrapV, image.point, out y0, out y1, out fy);
+            }
+
+            static void Axis(int count, float scale, float offset, int size, TextureWrapMode mode, bool point, out int[] low, out int[] high, out float[] part)
+            {
+                low = new int[count]; high = new int[count]; part = new float[count];
+                for (int i = 0; i < count; i++)
+                {
+                    float uv = (i + .5f) / count;
+                    uv = uv * scale;
+                    uv = uv + offset;
+                    float at = uv * size - 0.5f;
+                    int cell = Mathf.FloorToInt(point ? at + 0.5f : at);
+                    low[i] = Wrap(cell, size, mode);
+                    high[i] = point ? low[i] : Wrap(cell + 1, size, mode);
+                    part[i] = point ? 0f : at - cell;
+                }
+            }
+
+            internal Color At(int x, int y)
+            {
+                var pixels = image.Pixels;
+                int row0 = y0[y] * image.Width, row1 = y1[y] * image.Width, left = x0[x], right = x1[x];
+                Color32 a = pixels[row0 + left], b = pixels[row0 + right], c = pixels[row1 + left], d = pixels[row1 + right];
+                if (Same(a, b) && Same(a, c) && Same(a, d))
+                {
+                    if (!hasFlat || !Same(a, flat)) { flat = a; flatColor = Decode(a, image.linear); hasFlat = true; }
+                    return flatColor;
+                }
+                Color lo = Color.LerpUnclamped(Decode(a, image.linear), Decode(b, image.linear), fx[x]);
+                Color hi = Color.LerpUnclamped(Decode(c, image.linear), Decode(d, image.linear), fx[x]);
+                return Color.LerpUnclamped(lo, hi, fy[y]);
+            }
+
+            static bool Same(Color32 a, Color32 b) => a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+        }
+
         Color Raw(int x, int y) => Decode(Pixels[y * Width + x], linear);
         Color At(int x, int y) => Decode(Pixels[Wrap(y, Height, wrapV) * Width + Wrap(x, Width, wrapU)], linear);
 
@@ -167,19 +218,47 @@ namespace liltoon_MCR.NeckSeam
             return Apply(main != null ? main.Sample(uv) : Color.white, uv);
         }
 
-        internal Color Apply(Color texel, Vector2 uv)
+        Color Apply(Color texel, Vector2 uv) => Apply(texel, tone && mask != null ? mask.Sample(uv).r : 1f);
+
+        Color Apply(Color texel, float amount)
         {
             Color c = texel;
             if (tone)
             {
                 Color corrected = Tone(c);
                 if (gradation != null) corrected = Gradation(corrected);
-                float amount = mask != null ? mask.Sample(uv).r : 1f;
                 c = Color.LerpUnclamped(c, corrected, amount);
             }
             c.r *= tint.r; c.g *= tint.g; c.b *= tint.b;
             c.a = texel.a;
             return c;
+        }
+
+        // The stored main texture with tone correction and tint written in. A skin texture repeats its colors, so results are kept.
+        internal void Bake(Color32[] pixels, int width, int height)
+        {
+            const int Slots = 1 << 16;
+            var keys = new int[Slots];          // 0 = empty, otherwise rgb with bit 24 set
+            var amounts = new float[Slots];
+            var results = new Color32[Slots];
+            var grid = tone && mask != null ? new NeckImage.Grid(mask, width, height, Vector2.one, Vector2.zero) : null;
+            for (int y = 0, i = 0; y < height; y++)
+                for (int x = 0; x < width; x++, i++)
+                {
+                    var stored = pixels[i];
+                    int key = 1 << 24 | stored.r << 16 | stored.g << 8 | stored.b;
+                    int slot = (stored.r * 1597 ^ stored.g * 251 ^ stored.b * 13) & (Slots - 1);
+                    float amount = grid != null ? grid.At(x, y).r : 1f;
+                    if (keys[slot] != key || amounts[slot] != amount)
+                    {
+                        keys[slot] = key;
+                        amounts[slot] = amount;
+                        results[slot] = NeckImage.Encode(Apply(NeckImage.Decode(stored, linear), amount), 0, linear);
+                    }
+                    var result = results[slot];
+                    result.a = stored.a;
+                    pixels[i] = result;
+                }
         }
 
         Color Tone(Color c)
