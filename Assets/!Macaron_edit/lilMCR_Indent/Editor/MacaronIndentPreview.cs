@@ -26,12 +26,6 @@ namespace liltoon_MCR.Indent
         SelfRight = 2,
     }
 
-    public enum PreviewHandleTool
-    {
-        Move = 0,
-        Rotate = 1,
-    }
-
     /// <summary>
     /// Non-destructive Scene View fake-hand MPB preview, Play Mode test-hand spawner,
     /// and VRCSDK build-guard cleanup for lilMCR Contact Indent.
@@ -43,7 +37,6 @@ namespace liltoon_MCR.Indent
         public const int MaxContacts = 8;
         public const int SelfIndex = 8;
 
-        public const float FingerRadius = 0.006f;
         public const float HandRadius = 0.014f;
         public const float HandHeight = 0.056f;
         public const float DefaultCustomRadius = 0.02f;
@@ -1038,23 +1031,14 @@ namespace liltoon_MCR.Indent
             hasCachedTestHandState = false;
             testHandPreviewDirty = true;
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            if (FindSceneTestHand() != null || (previewEnabled && activeAvatar != null))
+            if (FindSceneTestHand() != null)
             {
                 RefreshActivePreview();
             }
         }
 
         private static GameObject activeAvatar;
-        private static bool previewEnabled;
         private static PreviewShapeMode shapeMode = PreviewShapeMode.Finger;
-        private static PreviewSenderIdentity senderIdentity = PreviewSenderIdentity.Other;
-        private static PreviewHandleTool handleTool = PreviewHandleTool.Move;
-        private static Vector3 handPosition;
-        private static Quaternion handRotation = Quaternion.identity;
-        private static float handScale = 1f;
-        private static float customPreviewRadius = DefaultCustomRadius;
-        private static float customPreviewHeight = DefaultCustomHeight;
-        private static bool hasInitializedPose;
         private static GameObject sceneTestHandGo;
         private static Material testHandVisualMat;
 
@@ -1079,18 +1063,7 @@ namespace liltoon_MCR.Indent
         private static MacaronIndent lastTestHandIndent;
         private static readonly List<(MacaronIndent component, bool active)> PreviewedComponents = new List<(MacaronIndent component, bool active)>();
 
-        public static GameObject ActiveAvatar { get { return activeAvatar; } }
-        public static bool Enabled { get { return previewEnabled || FindSceneTestHand() != null; } }
-        public static PreviewShapeMode ShapeMode { get { return shapeMode; } set { shapeMode = value; RefreshActivePreview(); } }
-        public static PreviewSenderIdentity SenderIdentity { get { return senderIdentity; } set { senderIdentity = value; RefreshActivePreview(); } }
-        public static PreviewHandleTool HandleTool { get { return handleTool; } set { handleTool = value; SceneView.RepaintAll(); } }
-        public static float HandScale { get { return handScale; } set { handScale = Mathf.Clamp(value, 0.25f, 4f); RefreshActivePreview(); } }
-        public static float CustomPreviewRadius { get { return customPreviewRadius; } set { customPreviewRadius = Mathf.Clamp(value, 0.001f, 0.5f); SceneView.RepaintAll(); } }
-        public static float CustomPreviewHeight { get { return customPreviewHeight; } set { customPreviewHeight = Mathf.Clamp(value, 0f, 1f); SceneView.RepaintAll(); } }
-        public static bool HasPlayModeTestHand { get { return FindSceneTestHand() != null; } }
-        public static GameObject PlayModeTestHandObject { get { return FindSceneTestHand(); } }
-        public static Vector3 CurrentHandPosition { get { return handPosition; } }
-        public static Quaternion CurrentHandRotation { get { return handRotation; } }
+        public static bool Enabled { get { return FindSceneTestHand() != null; } }
 
         static MacaronIndentPreview()
         {
@@ -1111,7 +1084,7 @@ namespace liltoon_MCR.Indent
             MacaronUndoHelper.Subscribe(OnUndoRedo);
             MacaronPreviewCoordinator.RegisterLivePreview(
                 CoordinatorId,
-                () => suspendedByCoordinator || previewEnabled || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0,
+                () => suspendedByCoordinator || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0,
                 Suspend,
                 Resume,
                 UnwrapMaterial,
@@ -1244,7 +1217,6 @@ namespace liltoon_MCR.Indent
         {
             if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.ExitingPlayMode)
             {
-                previewEnabled = false;
                 suspendedByCoordinator = false;
                 hasCachedTestHandState = false;
                 ClearAllTrackedPreviewMPB();
@@ -1265,7 +1237,6 @@ namespace liltoon_MCR.Indent
 
         private static void ShutdownCleanup()
         {
-            previewEnabled = false;
             suspendedByCoordinator = false;
             Array.Clear(CachedContactNodes, 0, CachedContactNodes.Length);
             StaleTrackedScratch.Clear();
@@ -1413,32 +1384,11 @@ namespace liltoon_MCR.Indent
             ClearAllTrackedPreviewMPB();
             activeAvatar = avatar;
             lastTestHandIndent = null;
-            hasInitializedPose = false;
-            if (activeAvatar != null) ResetPose(activeAvatar);
-            else RefreshActivePreview();
-        }
-
-        public static void SetPreviewEnabled(GameObject avatar, bool enabled)
-        {
-            if (avatar != activeAvatar) SetAvatar(avatar);
-            if (EditorApplication.isPlayingOrWillChangePlaymode) enabled = false;
-
-            previewEnabled = enabled && activeAvatar != null;
-            if (previewEnabled)
-            {
-                if (!hasInitializedPose) ResetPose(activeAvatar);
-                RefreshActivePreview();
-            }
-            else
-            {
-                ClearAllTrackedPreviewMPB();
-                SceneView.RepaintAll();
-            }
+            RefreshActivePreview();
         }
 
         public static void StopPreview()
         {
-            previewEnabled = false;
             if (FindSceneTestHand() == null)
             {
                 ClearAllTrackedPreviewMPB();
@@ -1501,14 +1451,6 @@ namespace liltoon_MCR.Indent
             }
         }
 
-        public static void ResetPose(GameObject avatar)
-        {
-            if (avatar == null) return;
-            ComputeDefaultTestHandPose(avatar, out handPosition, out handRotation);
-            hasInitializedPose = true;
-            RefreshActivePreview();
-        }
-
         private static GameObject FindFirstAvatarWithIndentInScene()
         {
             MacaronIndent[] all = UnityEngine.Object.FindObjectsOfType<MacaronIndent>(true);
@@ -1529,7 +1471,7 @@ namespace liltoon_MCR.Indent
             GameObject testHand = FindSceneTestHand();
             if (testHand == null || !testHand.activeInHierarchy)
             {
-                if (!previewEnabled && (hasCachedTestHandState || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0))
+                if (hasCachedTestHandState || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0)
                 {
                     SyncEditablePreviewSources();
                     ClearAllTrackedPreviewMPB();
@@ -1682,30 +1624,7 @@ namespace liltoon_MCR.Indent
             testHandPreviewDirty = true;
             if (EditorApplication.isPlayingOrWillChangePlaymode || suspendedByCoordinator) return;
 
-            if (FindSceneTestHand() != null)
-            {
-                UpdateTestHandLivePreview(true);
-                return;
-            }
-
-            if (!previewEnabled || activeAvatar == null) return;
-
-            UpdateSlotPreviews(activeAvatar);
-            List<Renderer> renderers = CollectTargetRenderers(activeAvatar);
-            if (renderers.Count == 0)
-            {
-                ClearAllTrackedPreviewMPB();
-                return;
-            }
-
-            bool isSelf = senderIdentity != PreviewSenderIdentity.Other;
-            List<Renderer> allowed = CollectTargetsOf(activeAvatar, c => isSelf ? c.allowSelf : c.allowOthers);
-            renderers.RemoveAll(allowed.Contains);
-            ClearPreviewMPB(renderers);
-
-            Matrix4x4 trs = Matrix4x4.TRS(handPosition, handRotation, Vector3.one * handScale);
-            ApplySinglePreviewContact(allowed, activeAvatar.transform, trs, shapeMode, senderIdentity);
-            SceneView.RepaintAll();
+            if (FindSceneTestHand() != null) UpdateTestHandLivePreview(true);
         }
 
         /// <summary>
@@ -1916,111 +1835,7 @@ namespace liltoon_MCR.Indent
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || suspendedByCoordinator) return;
 
-            GameObject testHand = FindSceneTestHand();
-            if (testHand != null)
-            {
-                UpdateTestHandLivePreview(false);
-                return;
-            }
-
-            if (!previewEnabled || activeAvatar == null) return;
-
-            Event e = Event.current;
-            if (e != null && e.type == EventType.Repaint)
-            {
-                DrawFakeHandGizmo();
-            }
-
-            EditorGUI.BeginChangeCheck();
-            if (handleTool == PreviewHandleTool.Rotate)
-            {
-                Quaternion nextRot = Handles.RotationHandle(handRotation, handPosition);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    handRotation = nextRot;
-                    RefreshActivePreview();
-                }
-            }
-            else
-            {
-                Vector3 nextPos = Handles.PositionHandle(handPosition, handRotation);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    handPosition = nextPos;
-                    RefreshActivePreview();
-                }
-            }
-        }
-
-        private static void DrawFakeHandGizmo()
-        {
-            float radius;
-            float height;
-            switch (shapeMode)
-            {
-                case PreviewShapeMode.Hand:
-                    radius = HandRadius * handScale;
-                    height = HandHeight * handScale;
-                    break;
-                case PreviewShapeMode.Custom:
-                    radius = customPreviewRadius * handScale;
-                    height = customPreviewHeight * handScale;
-                    break;
-                default:
-                    radius = FingerRadius * handScale;
-                    height = 0f;
-                    break;
-            }
-
-            Color col = senderIdentity == PreviewSenderIdentity.Other
-                ? new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.95f)
-                : (senderIdentity == PreviewSenderIdentity.SelfLeft
-                    ? new Color(0.45f, 0.85f, 1.0f, 0.95f)
-                    : new Color(1.0f, 0.72f, 0.45f, 0.95f));
-
-            using (new Handles.DrawingScope(col))
-            {
-                if (height <= 2f * radius)
-                {
-                    DrawWireSphere(handPosition, handRotation, radius);
-                }
-                else
-                {
-                    DrawWireCapsuleY(handPosition, handRotation, radius, height);
-                }
-            }
-        }
-
-        private static void DrawWireSphere(Vector3 center, Quaternion rot, float radius)
-        {
-            Vector3 rx = rot * Vector3.right;
-            Vector3 ry = rot * Vector3.up;
-            Vector3 rz = rot * Vector3.forward;
-            Handles.DrawWireDisc(center, rx, radius);
-            Handles.DrawWireDisc(center, ry, radius);
-            Handles.DrawWireDisc(center, rz, radius);
-        }
-
-        private static void DrawWireCapsuleY(Vector3 center, Quaternion rot, float radius, float height)
-        {
-            float halfSeg = Mathf.Max(0f, height * 0.5f - radius);
-            Vector3 rx = rot * Vector3.right;
-            Vector3 ry = rot * Vector3.up;
-            Vector3 rz = rot * Vector3.forward;
-            Vector3 top = center + ry * halfSeg;
-            Vector3 bot = center - ry * halfSeg;
-
-            Handles.DrawWireDisc(top, ry, radius);
-            Handles.DrawWireDisc(bot, ry, radius);
-            Handles.DrawWireArc(top, rx, rz, 180f, radius);
-            Handles.DrawWireArc(top, rz, -rx, 180f, radius);
-            Handles.DrawWireArc(bot, rx, -rz, 180f, radius);
-            Handles.DrawWireArc(bot, rz, rx, 180f, radius);
-
-            Handles.DrawLine(top + rx * radius, bot + rx * radius);
-            Handles.DrawLine(top - rx * radius, bot - rx * radius);
-            Handles.DrawLine(top + rz * radius, bot + rz * radius);
-            Handles.DrawLine(top - rz * radius, bot - rz * radius);
+            if (FindSceneTestHand() != null) UpdateTestHandLivePreview(false);
         }
 
         public static GameObject FindSceneTestHand()
