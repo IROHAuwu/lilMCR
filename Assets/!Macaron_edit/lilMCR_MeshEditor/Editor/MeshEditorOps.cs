@@ -1603,6 +1603,9 @@ namespace liltoon_MCR.MeshEditor
                 var dstDv = new Vector3[vc];
                 var dstDn = new Vector3[vc];
                 var dstDt = new Vector3[vc];
+                var sources = new int[vc];
+                var kinds = new VertexTransformKind[vc];
+                for (int i = 0; i < vc; i++) { sources[i] = outVerts[i].SourceVertIndex; kinds[i] = outVerts[i].Kind; }
 
                 for (int sIdx = 0; sIdx < bsCount; sIdx++)
                 {
@@ -1614,12 +1617,16 @@ namespace liltoon_MCR.MeshEditor
                         srcMesh.GetBlendShapeFrameVertices(sIdx, f, srcDv, srcDn, srcDt);
                         for (int i = 0; i < vc; i++)
                         {
-                            EmittedVert ev = outVerts[i];
-                            int sv = ev.SourceVertIndex;
+                            int sv = sources[i];
+                            if (kinds[i] == VertexTransformKind.Original)
+                            {
+                                dstDv[i] = srcDv[sv]; dstDn[i] = srcDn[sv]; dstDt[i] = srcDt[sv];
+                                continue;
+                            }
                             Vector3 dv = srcDv[sv];
                             Vector3 dn = srcDn[sv];
                             Vector3 dt = srcDt[sv];
-                            if (ev.Kind == VertexTransformKind.Mirror)
+                            if (kinds[i] == VertexTransformKind.Mirror)
                             {
                                 dv = spec.MirrorLocalMatrix.MultiplyVector(dv);
                                 if (dn.sqrMagnitude > 0f)
@@ -1635,7 +1642,7 @@ namespace liltoon_MCR.MeshEditor
                                 }
                                 dt = spec.MirrorLocalMatrix.MultiplyVector(dt);
                             }
-                            else if (ev.Kind == VertexTransformKind.Rotate)
+                            else if (kinds[i] == VertexTransformKind.Rotate)
                             {
                                 dv = spec.RotateLocalMatrix.MultiplyVector(dv);
                                 if (dn.sqrMagnitude > 0f)
@@ -1649,7 +1656,7 @@ namespace liltoon_MCR.MeshEditor
                                 }
                                 dt = spec.RotateLocalMatrix.MultiplyVector(dt);
                             }
-                            else if (ev.Kind == VertexTransformKind.FlipNormal)
+                            else if (kinds[i] == VertexTransformKind.FlipNormal)
                             {
                                 dn = -dn;
                             }
