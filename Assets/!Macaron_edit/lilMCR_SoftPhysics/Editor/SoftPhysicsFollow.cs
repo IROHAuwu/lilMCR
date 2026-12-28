@@ -320,6 +320,7 @@ namespace lilMCR.SoftPhysics
                 Transform t = all[i] != null ? Same(all[i], used) : null;
                 kind[i] = t == null || !plan.torso.Contains(all[i]) && !bones.Contains(t) ? Other : bones.Contains(t) ? bones.IndexOf(t) : Torso;
             }
+            if (!Array.Exists(kind, k => k >= 0)) return null;
             bool Holds(BoneWeight1 w) { return w.weight > 0f && w.boneIndex < slots && all[w.boneIndex] != null; }      // not a bone that is gone
             var before = new float[count * n];
             var free = new float[count];        // share that hangs on bones of the skin
