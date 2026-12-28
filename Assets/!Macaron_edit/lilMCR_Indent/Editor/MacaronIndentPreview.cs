@@ -12,20 +12,6 @@ using VRC.SDKBase.Editor.BuildPipeline;
 
 namespace liltoon_MCR.Indent
 {
-    public enum PreviewShapeMode
-    {
-        Finger = 0,
-        Hand = 1,
-        Custom = 2,
-    }
-
-    public enum PreviewSenderIdentity
-    {
-        Other = 0,
-        SelfLeft = 1,
-        SelfRight = 2,
-    }
-
     /// <summary>
     /// Non-destructive Scene View fake-hand MPB preview, Play Mode test-hand spawner,
     /// and VRCSDK build-guard cleanup for lilMCR Contact Indent.
@@ -43,11 +29,6 @@ namespace liltoon_MCR.Indent
         public const uint TagBitFinger = 1u << 0;
         public const uint TagBitHand = 1u << 1;
         public const uint TagBitFingerLittle = 1u << 2;
-        public const uint TagBitCustom = 1u << 3;
-        public const uint TagBitHandL = 1u << 4;
-        public const uint TagBitHandR = 1u << 5;
-        public const uint TagBitFingerL = 1u << 6;
-        public const uint TagBitFingerR = 1u << 7;
 
         public struct ContactSpec
         {
@@ -1036,7 +1017,6 @@ namespace liltoon_MCR.Indent
         }
 
         private static GameObject activeAvatar;
-        private static PreviewShapeMode shapeMode = PreviewShapeMode.Finger;
         private static GameObject sceneTestHandGo;
         private static Material testHandVisualMat;
 
@@ -1282,28 +1262,6 @@ namespace liltoon_MCR.Indent
             BitCast32 bits = default;
             bits.UIntValue = value;
             return bits.FloatValue;
-        }
-
-        public static uint BuildTagMask(PreviewShapeMode mode, PreviewSenderIdentity identity)
-        {
-            uint mask;
-            switch (mode)
-            {
-                case PreviewShapeMode.Hand:
-                    mask = TagBitHand;
-                    if (identity == PreviewSenderIdentity.SelfLeft) mask |= TagBitHandL;
-                    else if (identity == PreviewSenderIdentity.SelfRight) mask |= TagBitHandR;
-                    break;
-                case PreviewShapeMode.Custom:
-                    mask = TagBitCustom;
-                    break;
-                default:
-                    mask = TagBitFinger;
-                    if (identity == PreviewSenderIdentity.SelfLeft) mask |= TagBitFingerL;
-                    else if (identity == PreviewSenderIdentity.SelfRight) mask |= TagBitFingerR;
-                    break;
-            }
-            return mask;
         }
 
         // The components the build uses.
@@ -1588,7 +1546,7 @@ namespace liltoon_MCR.Indent
             else
             {
                 fromOthers.AddRange(fromSelf);
-                ApplySinglePreviewContact(fromOthers, activeAvatar.transform, CachedContactMatrices[0], shapeMode, PreviewSenderIdentity.Other);
+                ApplySinglePreviewContact(fromOthers, activeAvatar.transform, CachedContactMatrices[0]);
             }
 
             SceneView.RepaintAll();
@@ -1610,22 +1568,18 @@ namespace liltoon_MCR.Indent
         public static void ApplySinglePreviewContact(
             IReadOnlyList<Renderer> renderers,
             Transform receiverRoot,
-            Matrix4x4 contactTransform,
-            PreviewShapeMode mode,
-            PreviewSenderIdentity identity)
+            Matrix4x4 contactTransform)
         {
-            const int selfPid = 1;
-            int senderPid = identity == PreviewSenderIdentity.Other ? 2 : selfPid;
             var specs = new[]
             {
                 new ContactSpec
                 {
                     Transform = contactTransform,
-                    PlayerId = senderPid,
-                    TagMask = BuildTagMask(mode, identity),
+                    PlayerId = 2,
+                    TagMask = TagBitFinger,
                 }
             };
-            ApplyPreviewMPB(renderers, receiverRoot, specs, selfPid);
+            ApplyPreviewMPB(renderers, receiverRoot, specs);
         }
 
         /// <summary>
@@ -2011,7 +1965,7 @@ namespace liltoon_MCR.Indent
             }
 
             if (!go.activeSelf) go.SetActive(true);
-            EnsureTestHandVisualMaterial(go, PreviewSenderIdentity.Other);
+            EnsureTestHandVisualMaterial(go);
             lastVisualCheckedHand = go;
             hasCachedTestHandState = false;
             testHandPreviewDirty = true;
@@ -2090,7 +2044,7 @@ namespace liltoon_MCR.Indent
             return keep;
         }
 
-        public static void EnsureTestHandVisualMaterial(GameObject testHand, PreviewSenderIdentity? overrideIdentity = null)
+        public static void EnsureTestHandVisualMaterial(GameObject testHand)
         {
             if (testHand == null) return;
             MeshRenderer[] renderers = testHand.GetComponentsInChildren<MeshRenderer>(true);
