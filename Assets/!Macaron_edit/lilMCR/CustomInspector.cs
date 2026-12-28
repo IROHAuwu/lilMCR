@@ -469,30 +469,10 @@ namespace lilToon
                 }
                 else if(section.Id == "indent" && MacaronIndentBridge.SetMaterialSlot == null)
                 {
-                    if(currentAvatar != null && MacaronIndentBridge.IsAvailable)
+                    if(GUILayout.Button(ML.T("在 lilMCR 統一設定中調整…"), GUILayout.Height(22f)))
                     {
-                        if(!MacaronIndentBridge.HasIndent(currentAvatar))
-                        {
-                            if(GUILayout.Button(ML.T("加入 Skin Press"), GUILayout.Height(24f)))
-                            {
-                                MacaronIndentBridge.AddOrUpdateIndent(currentAvatar, false);
-                            }
-                        }
-                        else
-                        {
-                            if(GUILayout.Button(ML.T("在 lilMCR 統一設定中調整…"), GUILayout.Height(22f)))
-                            {
-                                MacaronBatchEditor.OpenForSection(currentAvatar, "indent");
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if(GUILayout.Button(ML.T("在 lilMCR 統一設定中調整…"), GUILayout.Height(22f)))
-                        {
-                            if(currentAvatar != null) MacaronBatchEditor.OpenForSection(currentAvatar, "indent");
-                            else MacaronBatchEditor.Open();
-                        }
+                        if(currentAvatar != null) MacaronBatchEditor.OpenForSection(currentAvatar, "indent");
+                        else MacaronBatchEditor.Open();
                     }
                     GUILayout.Space(2f);
                 }
