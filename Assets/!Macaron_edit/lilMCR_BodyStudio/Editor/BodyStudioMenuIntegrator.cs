@@ -19,8 +19,6 @@ namespace lilMCR.BodyStudio
         private const string PresetChildPrefix = "BS_Preset_";
         private const BindingFlags MemberFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-        private static readonly Dictionary<string, Type> s_typeCache = new Dictionary<string, Type>();
-
         public static bool IsModularAvatarAvailable
         {
             get
@@ -406,22 +404,7 @@ namespace lilMCR.BodyStudio
 
         internal static Type MAType(string shortName)
         {
-            return FindType(MANamespace + shortName);
-        }
-
-        internal static Type FindType(string fullName)
-        {
-            if (string.IsNullOrEmpty(fullName)) return null;
-            if (s_typeCache.TryGetValue(fullName, out Type cached)) return cached;
-            Type found = null;
-            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                try { found = asm.GetType(fullName, false); }
-                catch { found = null; }
-                if (found != null) break;
-            }
-            s_typeCache[fullName] = found;
-            return found;
+            return BodyStudioBoneResolver.FindType(MANamespace + shortName);
         }
 
         internal static object GetMember(object target, string name)
@@ -478,7 +461,7 @@ namespace lilMCR.BodyStudio
             bool ok = false;
             try
             {
-                Type pt = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters+Parameter");
+                Type pt = BodyStudioBoneResolver.FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters+Parameter");
                 if (pt != null)
                 {
                     FieldInfo bwF = pt.GetField("bitWidth", MemberFlags);
@@ -572,7 +555,7 @@ namespace lilMCR.BodyStudio
 
         internal static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value, Texture2D icon = null)
         {
-            Type ctrlType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control");
+            Type ctrlType = BodyStudioBoneResolver.FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control");
             if (ctrlType == null) return null;
 
             object ctrl = Activator.CreateInstance(ctrlType);
@@ -581,7 +564,7 @@ namespace lilMCR.BodyStudio
             SetEnum(ctrl, "type", controlTypeName, false);
             SetMember(ctrl, "value", value, false);
 
-            Type paramType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Parameter");
+            Type paramType = BodyStudioBoneResolver.FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Parameter");
             if (paramType != null)
             {
                 object paramObj = Activator.CreateInstance(paramType);
@@ -590,7 +573,7 @@ namespace lilMCR.BodyStudio
                 SetMember(ctrl, "subParameters", Array.CreateInstance(paramType, 0), false);
             }
 
-            Type labelType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Label");
+            Type labelType = BodyStudioBoneResolver.FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Label");
             if (labelType != null)
             {
                 SetMember(ctrl, "labels", Array.CreateInstance(labelType, 0), false);
