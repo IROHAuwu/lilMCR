@@ -18,7 +18,6 @@ namespace liltoon_MCR.NeckSeam
         public Mesh Mesh;
         public Renderer DisplayRenderer;
         public Mesh DisplayMesh;
-        public int Slot;
         public Vector3[] Positions, Normals;
         public Vector2[] UV;
         public int[] Triangles;
@@ -27,8 +26,7 @@ namespace liltoon_MCR.NeckSeam
         public int[] Origin;
         public int[] Spot;
         public NeckSeed[] Seeds;
-        public float Decay, Limit, Tolerance, NeckRadius;
-        public int ContactFaces;
+        public float Decay, Limit;
         internal NeckSpread Spreader;
 
         public bool Reached(int v) => Origin[v] >= 0 && Distance[v] < Limit;
@@ -750,10 +748,10 @@ namespace liltoon_MCR.NeckSeam
                 Mesh = NeckLive.OriginalMesh(receiver),
                 DisplayRenderer = own.DisplayRenderer,
                 DisplayMesh = own.DisplayMesh,
-                Slot = receiverSlot, Positions = own.Points, Normals = own.Normals,
+                Positions = own.Points, Normals = own.Normals,
                 UV = own.UV, Triangles = own.Slot, Distance = new float[count], Amount = new float[count], Origin = new int[count], Spot = own.Spot,
-                Seeds = seeds.ToArray(), Decay = decay, Limit = limit, Tolerance = tolerance, NeckRadius = neck,
-                ContactFaces = scan.Faces, Spreader = spreader
+                Seeds = seeds.ToArray(), Decay = decay, Limit = limit,
+                Spreader = spreader
             };
             for (int v = 0; v < count; ++v)
             {

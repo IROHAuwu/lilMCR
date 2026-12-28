@@ -89,8 +89,7 @@ namespace liltoon_MCR.NeckSeam
             {
                 if (kernel == null) { goals[i] = Pack(maps[i], 8); continue; }
                 var sum = new Dictionary<Transform, float>();
-                float total = 0;
-                foreach (var pair in kernel[i]) { foreach (var p in maps[pair.Key]) { sum.TryGetValue(p.Key, out float w); sum[p.Key] = w + p.Value * pair.Value; } total += pair.Value; }
+                foreach (var pair in kernel[i]) { foreach (var p in maps[pair.Key]) { sum.TryGetValue(p.Key, out float w); sum[p.Key] = w + p.Value * pair.Value; } }
                 goals[i] = Pack(sum, 8);
             }
             int count = field.Positions.Length;

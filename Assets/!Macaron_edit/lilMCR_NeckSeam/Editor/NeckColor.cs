@@ -74,15 +74,11 @@ namespace liltoon_MCR.NeckSeam
             return values;
         }
 
-        internal static Color Decode(Color32 stored) => Decode(stored, Linear);
-
         internal static Color Decode(Color32 stored, bool linear)
         {
             Color c = stored;
             return linear ? new Color(GammaToLinearBytes[stored.r], GammaToLinearBytes[stored.g], GammaToLinearBytes[stored.b], c.a) : c;
         }
-
-        internal static Color32 Encode(Color shader, byte alpha) => Encode(shader, alpha, Linear);
 
         internal static Color32 Encode(Color shader, byte alpha, bool linear)
         {

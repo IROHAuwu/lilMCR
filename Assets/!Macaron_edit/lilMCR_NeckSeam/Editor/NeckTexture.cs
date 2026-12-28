@@ -52,7 +52,6 @@ namespace liltoon_MCR.NeckSeam
         {
             public Texture2D Color, Mask;
             public bool Baked;
-            public int Changed;
         }
 
         internal static Vector2Int OutputSize(Material material, int maxSize)
@@ -194,7 +193,7 @@ namespace liltoon_MCR.NeckSeam
             {
                 colorTex = Make(output, width, height, false, material.name + "_Neck");
                 maskTex = Make(mask, width, height, true, material.name + "_NeckMask");
-                return new Result { Color = colorTex, Mask = maskTex, Baked = bake, Changed = cov.Hits.Count };
+                return new Result { Color = colorTex, Mask = maskTex, Baked = bake };
             }
             catch
             {
