@@ -55,7 +55,6 @@ namespace lilMCR.BodyStudio
         private const int SmoothIterations = 4;
         private const float RigidClearanceOffset = 10f; // real clearances stay within a few centimeters; same value in the compute shader
 
-        private const string HeatmapBufferKeyword = "_MCR_HEATMAP_BUFFER";
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
         public static event Action HashPoolExpanded;
         public static event Action HeatmapStateChanged;
@@ -94,9 +93,6 @@ namespace lilMCR.BodyStudio
         private static readonly int PropStrainWarn = Shader.PropertyToID("_StrainWarn");
         private static readonly int PropStrainCrit = Shader.PropertyToID("_StrainCrit");
         private static readonly int PropDepthBiasEnable = Shader.PropertyToID("_DepthBiasEnable");
-        private static readonly int PropUseHeatmapBuffer = Shader.PropertyToID("_UseHeatmapBuffer");
-        private static readonly int PropHeatmapBufferCount = Shader.PropertyToID("_HeatmapBufferCount");
-        private static readonly int PropHeatmapBuffer = Shader.PropertyToID("_HeatmapBuffer");
 
         public static HeatmapMode CurrentHeatmapMode
         {
@@ -248,7 +244,7 @@ namespace lilMCR.BodyStudio
             return s_cachedHeatmapShader;
         }
 
-        internal static void SyncHeatmapMaterialProperties(Material mat, ComputeBuffer heatmapBuffer = null, int bufferCount = 0)
+        internal static void SyncHeatmapMaterialProperties(Material mat)
         {
             if (mat == null) return;
             mat.SetInt(PropHeatmapMode, (int)s_heatmapMode);
@@ -258,20 +254,6 @@ namespace lilMCR.BodyStudio
             mat.SetFloat(PropStrainWarn, s_heatmapStrainWarnThreshold);
             mat.SetFloat(PropStrainCrit, s_heatmapStrainCritThreshold);
             mat.SetFloat(PropDepthBiasEnable, s_heatmapDepthBiasEnabled ? 1f : 0f);
-
-            if (heatmapBuffer != null && heatmapBuffer.IsValid() && bufferCount > 0)
-            {
-                mat.EnableKeyword(HeatmapBufferKeyword);
-                mat.SetFloat(PropUseHeatmapBuffer, 1f);
-                mat.SetInt(PropHeatmapBufferCount, bufferCount);
-                mat.SetBuffer(PropHeatmapBuffer, heatmapBuffer);
-            }
-            else
-            {
-                mat.DisableKeyword(HeatmapBufferKeyword);
-                mat.SetFloat(PropUseHeatmapBuffer, 0f);
-                mat.SetInt(PropHeatmapBufferCount, 0);
-            }
         }
 
         internal static void RemoveRendererHeatmapStats(int rendererId)
