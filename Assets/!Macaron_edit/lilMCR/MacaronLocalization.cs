@@ -994,14 +994,6 @@ namespace liltoon_MCR
             return sb.ToString();
         }
 
-        public static string[] TA(string[] keys)
-        {
-            if(keys == null) return null;
-            string[] r = new string[keys.Length];
-            for(int i = 0; i < keys.Length; i++) r[i] = T(keys[i]);
-            return r;
-        }
-
         private static string Get(string key)
         {
             string v;
