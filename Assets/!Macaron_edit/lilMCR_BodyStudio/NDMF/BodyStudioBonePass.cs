@@ -123,7 +123,6 @@ namespace lilMCR.BodyStudio
                     targetBoneList.Add(targets[i].Bone);
             }
 
-            HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
             BuildMergedDuplicatesLookup(
                 avatarRoot.transform,
                 targetBoneList,
@@ -131,6 +130,7 @@ namespace lilMCR.BodyStudio
                 preMaBoneMap,
                 out Dictionary<Transform, List<Transform>> mergedDupsByBone,
                 out Dictionary<Transform, Transform> targetByDup);
+            HashSet<Transform> nonStaticBones = mergedDupsByBone.Count > 0 ? CollectNonStaticBones(avatarRoot) : null;
 
             var directRebindTargets = new Dictionary<Transform, Vector3>();
             var rebindDupToIsoBone = new Dictionary<Transform, Transform>();
@@ -604,7 +604,7 @@ namespace lilMCR.BodyStudio
             targetByDup = appliedTargetByDup;
             if (sortedBones.Count == 0) return;
 
-            HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
+            HashSet<Transform> nonStaticBones = mergedDupsByBone.Count > 0 ? CollectNonStaticBones(avatarRoot) : null;
             var proxyMap = new Dictionary<Transform, Transform>();
             var scaledBy = new Dictionary<Transform, Transform>();
             var animatedProxies = new HashSet<Transform>();
@@ -2682,10 +2682,8 @@ namespace lilMCR.BodyStudio
                 return;
 
             EnsureConstraintReflection();
-            CollectAnimationMasksForConstraintsAndContacts(
-                avatarRoot,
-                out Dictionary<Transform, List<Type>> animatedConstraintTypesByTf,
-                out Dictionary<Transform, List<(Type bindType, ContactAnimFlags flags)>> animatedContactFlagsByTf);
+            Dictionary<Transform, List<Type>> animatedConstraintTypesByTf = null;
+            Dictionary<Transform, List<(Type bindType, ContactAnimFlags flags)>> animatedContactFlagsByTf = null;
 
             var syncedRecords = new List<SyncedConstraintRecord>();
             Transform rootTf = avatarRoot.transform;
@@ -2705,6 +2703,8 @@ namespace lilMCR.BodyStudio
                 {
                     if (cKind == ConstraintKind.VrcOther || cKind == ConstraintKind.UnityOther)
                         continue;
+                    if (animatedConstraintTypesByTf == null)
+                        CollectAnimationMasksForConstraintsAndContacts(avatarRoot, out animatedConstraintTypesByTf, out animatedContactFlagsByTf);
                     if (IsConstraintDisqualifiedByAnimation(comp, animatedConstraintTypesByTf))
                         continue;
 
@@ -2722,6 +2722,8 @@ namespace lilMCR.BodyStudio
                 }
                 else if (!floorOnly && IsVrcContactType(ct))
                 {
+                    if (animatedConstraintTypesByTf == null)
+                        CollectAnimationMasksForConstraintsAndContacts(avatarRoot, out animatedConstraintTypesByTf, out animatedContactFlagsByTf);
                     ContactAnimFlags animFlags = GetContactAnimationFlags(comp, animatedContactFlagsByTf);
                     if ((animFlags & ContactAnimFlags.Root) != 0)
                         continue;
