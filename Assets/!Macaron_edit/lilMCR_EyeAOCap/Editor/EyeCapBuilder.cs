@@ -10,7 +10,6 @@ namespace lilMCR.EyeAOCap
     /// <summary>One open boundary loop of the face mesh (after welding by position).</summary>
     internal sealed class CapLoop
     {
-        public int index;
         public int component;           // connected piece (shell) of the mesh the loop belongs to
         public int level;               // how the mesh was split to find it (0 welded, 1 per material, 2 per UV island)
         public int[] vertices;          // original vertex index per loop corner, in order
@@ -32,7 +31,6 @@ namespace lilMCR.EyeAOCap
         public int LidCount { get { var g = new HashSet<int>(lidGroup.Values); return g.Count; } }
         public List<string> warnings = new List<string>();
         public List<string> notes = new List<string>();
-        public bool usedBlinkFallback;               // (kept for the Inspector) the blink region was used
         public float span = 0.06f;                   // distance between the eyes (world), the scale of the search
         public Vector3 center;                       // between the eyes (world)
         public Vector3[] world;                      // baked world position per vertex
@@ -97,12 +95,10 @@ namespace lilMCR.EyeAOCap
                     break;
                 }
             }
-            for (int i = 0; i < a.loops.Count; i++) a.loops[i].index = i;
 
             if (s.rimMode == MacaronEyeAOCap.RimMode.Manual)
             {
                 a.loops = ManualOutlines(mesh, a.world, s, a);
-                for (int i = 0; i < a.loops.Count; i++) a.loops[i].index = i;
                 if (a.loops.Count == 0 && a.warnings.Count == 0)
                     a.warnings.Add(EyeCapText.T("還沒有選取眼洞。請按「開啟 UV 選取視窗」，點選皮膚 UV 上的眼洞。"));
             }
@@ -570,9 +566,9 @@ namespace lilMCR.EyeAOCap
         // triangles in their closed (blink 100%) shape, with every other shape key's movement kept except the part that
         // closes the eye. The eyelid when closed lies exactly over the eye opening, so the lid covers the opening.
 
-        public static bool UsesLidPatch(CapAnalysis a, MacaronEyeAOCap s)
+        public static bool UsesLidPatch(MacaronEyeAOCap s)
         {
-            return s.rimMode == MacaronEyeAOCap.RimMode.BlinkRegion || (s.rimMode == MacaronEyeAOCap.RimMode.Auto && a.usedBlinkFallback);
+            return s.rimMode == MacaronEyeAOCap.RimMode.BlinkRegion;
         }
 
         static void AnalyzeBlink(SkinnedMeshRenderer face, MacaronEyeAOCap s, Transform leftEye, Transform rightEye, Transform head, CapAnalysis a)
@@ -620,7 +616,7 @@ namespace lilMCR.EyeAOCap
             }
         }
 
-        static CapBuildResult BuildLidPatch(SkinnedMeshRenderer face, MacaronEyeAOCap s, CapAnalysis a, CapBuildResult r)
+        static CapBuildResult BuildLidPatch(MacaronEyeAOCap s, CapAnalysis a, CapBuildResult r)
         {
             var src = a.mesh;
             int n = src.vertexCount;
@@ -713,10 +709,10 @@ namespace lilMCR.EyeAOCap
         {
             var r = new CapBuildResult();
             r.warnings.AddRange(a.warnings);
-            if (UsesLidPatch(a, s))
+            if (UsesLidPatch(s))
             {
                 if (face == null || a.mesh == null || a.lidTriangles.Count == 0 || a.blinkShape < 0) return r;
-                return BuildLidPatch(face, s, a, r);
+                return BuildLidPatch(s, a, r);
             }
             var outlines = ChosenOutlines(a, s);
             if (face == null || a.mesh == null || outlines.Count == 0) return r;

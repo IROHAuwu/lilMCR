@@ -320,16 +320,6 @@ namespace lilMCR.EyeAOCap
                 return found;
             }
 
-            private static object GetMember(object target, string name)
-            {
-                if (target == null) return null;
-                Type t = target.GetType();
-                FieldInfo f = t.GetField(name, MemberFlags);
-                if (f != null) return f.GetValue(target);
-                PropertyInfo p = t.GetProperty(name, MemberFlags);
-                return p != null && p.CanRead ? p.GetValue(target, null) : null;
-            }
-
             private static void SetMember(object target, string name, object value)
             {
                 if (target == null) return;
@@ -405,7 +395,7 @@ namespace lilMCR.EyeAOCap
                 if (proxySmr.sharedMaterials.Length > srcMesh.subMeshCount) break;
                 EyeCapInspector.EyeBones(c, out var l, out var r, out var h);
                 var analysis = EyeCapBuilder.Analyze(face, c, l, r, h);
-                if (EyeCapBuilder.UsesLidPatch(analysis, c) && analysis.blinkShape >= 0)
+                if (EyeCapBuilder.UsesLidPatch(c) && analysis.blinkShape >= 0)
                 {
                     if (srcMesh != face.sharedMesh)
                     {

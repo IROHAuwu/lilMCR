@@ -137,7 +137,7 @@ namespace lilMCR.EyeAOCap
             catch (Exception e) { analysis = new CapAnalysis(); analysis.warnings.Add(e.Message); }
             previewOutlines = new HashSet<int[]>(EyeCapBuilder.ChosenOutlines(analysis, c));
             lidBoundary.Clear();
-            if (EyeCapBuilder.UsesLidPatch(analysis, c) && analysis.lidTriangles.Count > 0)
+            if (EyeCapBuilder.UsesLidPatch(c) && analysis.lidTriangles.Count > 0)
                 CollectLidBoundary(analysis.lidTriangles, lidBoundary);
             analysisKey = key;
             SceneView.RepaintAll();
