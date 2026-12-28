@@ -26,7 +26,6 @@ namespace liltoon_MCR.ColorChanger
 
         public int[] triIsland;
         public int[] islandIds;
-        public float[] islandArea;
     }
 
     public static class CCMesh
@@ -292,7 +291,7 @@ namespace liltoon_MCR.ColorChanger
         public static int IslandCount(CCSlot s)
         {
             if(s.triIsland != null) return s.islandIds.Length;
-            if(!LoadGeometry(s)) { s.triIsland = new int[0]; s.islandIds = new int[0]; s.islandArea = new float[0]; return 0; }
+            if(!LoadGeometry(s)) { s.triIsland = new int[0]; s.islandIds = new int[0]; return 0; }
             int nt = s.triangles.Length / 3;
             var parent = new int[nt];
             for(int i = 0; i < nt; i++) parent[i] = i;
@@ -312,17 +311,14 @@ namespace liltoon_MCR.ColorChanger
                 }
             var index = new Dictionary<int, int>();
             s.triIsland = new int[nt];
-            var ids = new List<int>(); var area = new List<float>();
+            var ids = new List<int>();
             for(int t = 0; t < nt; t++)
             {
                 int r = find(t), id;
-                if(!index.TryGetValue(r, out id)) { id = index.Count; index[r] = id; ids.Add(r); area.Add(0f); }
+                if(!index.TryGetValue(r, out id)) { id = index.Count; index[r] = id; ids.Add(r); }
                 s.triIsland[t] = id;
-                int i0 = s.triangles[t * 3], i1 = s.triangles[t * 3 + 1], i2 = s.triangles[t * 3 + 2];
-                area[id] += Vector3.Cross(s.positions[i1] - s.positions[i0], s.positions[i2] - s.positions[i0]).magnitude * 0.5f;
             }
             s.islandIds = ids.ToArray();
-            s.islandArea = area.ToArray();
             return ids.Count;
         }
 

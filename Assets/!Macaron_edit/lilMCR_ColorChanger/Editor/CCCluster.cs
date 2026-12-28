@@ -46,7 +46,6 @@ namespace liltoon_MCR.ColorChanger
         {
             public Vector3 e, lab, at;
             public float w;
-            public int peak;
         }
 
         public static List<CCCluster> Find(List<Vector3> samples, List<float> weights, Options opt, out CCSpace space)
@@ -137,8 +136,7 @@ namespace liltoon_MCR.ColorChanger
                 int found = -1;
                 for(int p = 0; p < peaks.Count; p++) if((peaks[p] - bins[i].at).sqrMagnitude < merge2) { found = p; break; }
                 if(found < 0) { found = peaks.Count; peaks.Add(bins[i].at); peakW.Add(0f); }
-                Bin b = bins[i]; b.peak = found; bins[i] = b;
-                peakW[found] += b.w;
+                peakW[found] += bins[i].w;
             }
 
             var centers = new List<Vector3>();

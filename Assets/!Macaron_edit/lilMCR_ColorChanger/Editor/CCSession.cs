@@ -14,7 +14,6 @@ namespace liltoon_MCR.ColorChanger
         public CCCategory category;
         public bool supported;
         public bool lilMCR;
-        public int slotCount;
         public bool byEyeBones;
         public string autoWhy;
     }
@@ -44,13 +43,11 @@ namespace liltoon_MCR.ColorChanger
         public CCRole autoRole = CCRole.Auto;
         public CCRole role = CCRole.Auto;
         public bool dyed;
-        public bool follows;
         public Vector3 target;
         public CCXfer change = CCXfer.Identity;
         public CCXfer ornamentChange = CCXfer.Identity;
         public CCXfer pairAlt = CCXfer.Identity;    // for garments moved to the Pair color by balancing
         public CCXfer popAlt = CCXfer.Identity;     // for garments moved to the Pop color by balancing
-        public CCFamily leader;
         public Color Source { get { return CCMath.LabToSrgb(lab); } }
         public Color Result { get { return CCMath.LabToSrgb(change.Apply(lab)); } }
     }
@@ -59,7 +56,6 @@ namespace liltoon_MCR.ColorChanger
     public class CCPiece
     {
         public CCSlot slot;
-        public int index;
         public float area;
         public Bounds bounds;
         public float[] hist;
@@ -89,7 +85,6 @@ namespace liltoon_MCR.ColorChanger
         public Vector2Int analysisDims;
         public float[] visible;
         public List<CCPiece> pieces = new List<CCPiece>();
-        public int pieceCount;
         public float ornamentArea;
         public float[,] soft;
 
@@ -244,7 +239,6 @@ namespace liltoon_MCR.ColorChanger
                     materials.Add(e);
                     categoryByKey[key] = e.category;
                 }
-                e.slotCount++;
             }
             materials.Sort((a, b) => a.category != b.category ? a.category.CompareTo(b.category) : string.CompareOrdinal(a.material.name, b.material.name));
 
@@ -669,7 +663,7 @@ namespace liltoon_MCR.ColorChanger
                 int[] vp = CCMesh.Pieces(s, out count);
                 vertexPiece[s] = vp;
                 pieceBase[s] = pieces.Count;
-                for(int p = 0; p < count; p++) pieces.Add(new CCPiece { slot = s, index = p, hist = new float[G] });
+                for(int p = 0; p < count; p++) pieces.Add(new CCPiece { slot = s, hist = new float[G] });
                 var started = new bool[count];
                 int[] t = s.triangles;
                 Vector4 st = CCMesh.MainST(s.material);
@@ -748,7 +742,6 @@ namespace liltoon_MCR.ColorChanger
                 }
 
             j.follow = follow;
-            j.pieceCount = pieces.Count;
             j.pieces = pieces;
             foreach(var pc in pieces) pc.fitting = false;
             FindFittings(pieces);
@@ -1229,7 +1222,7 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var f in families)
             {
-                f.autoRole = CCRole.Auto; f.role = CCRole.Auto; f.dyed = false; f.follows = false; f.leader = null;
+                f.autoRole = CCRole.Auto; f.role = CCRole.Auto; f.dyed = false;
                 f.change = CCXfer.Identity; f.ornamentChange = CCXfer.Identity; f.target = f.lab;
             }
 
@@ -2354,9 +2347,7 @@ namespace liltoon_MCR.ColorChanger
             }
             if(!CCMesh.LoadGeometry(slot)) return;
 
-            Vector3 up = frame.up;
             var uvm = new CCUvMesh();
-            CCSlot sl = slot;
             CCMesh.AppendUv(uvm, slot,
                 vi => new Vector4(0f, Mathf.Clamp01(heightOf(vi)) * 2f - 1f, 0f, 1f),
                 vi => new Vector4(0f, 0f, 0f, 1f), null, filter);
