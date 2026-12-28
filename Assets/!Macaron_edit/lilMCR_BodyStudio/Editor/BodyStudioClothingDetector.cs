@@ -1266,9 +1266,9 @@ namespace lilMCR.BodyStudio
         private readonly Vector3[] _edgePseudoNormals; // 3 per triangle: (0,1), (1,2), (2,0)
         private readonly byte[] _triBoundaryFlags;     // bits 0..2: open edges (01,12,20), bits 3..5: open verts (0,1,2)
         private readonly int[] _triOrder;
-        private readonly Vector3[] _triMin;
-        private readonly Vector3[] _triMax;
-        private readonly Vector3[] _triCentroid;
+        private Vector3[] _triMin;
+        private Vector3[] _triMax;
+        private Vector3[] _triCentroid;
         private readonly BvhNode[] _nodes;
         private int _nodeCount;
         private Vector3[] _restFaceNormals;
@@ -1304,6 +1304,7 @@ namespace lilMCR.BodyStudio
             {
                 BuildRecursive(0, _triCount);
             }
+            _triMin = _triMax = _triCentroid = null;
         }
 
         /// <summary>Stores where each triangle was before the pose changed. restVerts uses the vertex indices of this surface.</summary>
@@ -1759,8 +1760,11 @@ namespace lilMCR.BodyStudio
             }
 
             var weldNormSum = new Vector3[weldCount];
-            var edgeNormSum = new Dictionary<ulong, Vector3>(_triCount * 2, MacaronEdgeKeyComparer.Instance);
-            var edgeCounts = new Dictionary<ulong, int>(_triCount * 2, MacaronEdgeKeyComparer.Instance);
+            // The triangle loop below fills the sums per edge; edgeOf keeps the edge of each triangle side, -1 for a collapsed side.
+            var edgeIds = new Dictionary<ulong, int>(_triCount * 2, MacaronEdgeKeyComparer.Instance);
+            var edgeOf = new int[_triCount * 3];
+            var edgeNormSum = new Vector3[_triCount * 3];
+            var edgeCounts = new int[_triCount * 3];
 
             for (int t = 0; t < _triCount; t++)
             {
@@ -1780,6 +1784,11 @@ namespace lilMCR.BodyStudio
                 Vector3 ab = b - a;
                 Vector3 ac = c - a;
                 Vector3 bc = c - b;
+                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
+                int e0 = edgeOf[t * 3] = FindOrAddEdge(edgeIds, wa, wb);
+                int e1 = edgeOf[t * 3 + 1] = FindOrAddEdge(edgeIds, wb, wc);
+                int e2 = edgeOf[t * 3 + 2] = FindOrAddEdge(edgeIds, wc, wa);
+
                 Vector3 cross = Vector3.Cross(ab, ac);
                 float crossMag = cross.magnitude;
                 if (!(crossMag > 1e-12f))
@@ -1789,27 +1798,24 @@ namespace lilMCR.BodyStudio
                 Vector3 fn = cross * (1f / crossMag);
                 _faceNormals[t] = fn;
 
-                float angA = SafeAngle(ab, ac);
-                float angB = SafeAngle(-ab, bc);
-                float angC = SafeAngle(-ac, -bc);
+                float lenAb = ab.magnitude, lenAc = ac.magnitude, lenBc = bc.magnitude;
+                float angA = SafeAngle(ab, ac, lenAb, lenAc);
+                float angB = SafeAngle(-ab, bc, lenAb, lenBc);
+                float angC = SafeAngle(ac, bc, lenAc, lenBc);
 
-                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
                 weldNormSum[wa] += fn * angA;
                 weldNormSum[wb] += fn * angB;
                 weldNormSum[wc] += fn * angC;
 
-                AccumulateEdgeNormal(edgeNormSum, wa, wb, fn);
-                AccumulateEdgeNormal(edgeNormSum, wb, wc, fn);
-                AccumulateEdgeNormal(edgeNormSum, wc, wa, fn);
-                IncrementEdgeCount(edgeCounts, wa, wb);
-                IncrementEdgeCount(edgeCounts, wb, wc);
-                IncrementEdgeCount(edgeCounts, wc, wa);
+                if (e0 >= 0) { edgeNormSum[e0] += fn; edgeCounts[e0]++; }
+                if (e1 >= 0) { edgeNormSum[e1] += fn; edgeCounts[e1]++; }
+                if (e2 >= 0) { edgeNormSum[e2] += fn; edgeCounts[e2]++; }
             }
 
             var openWeld = new bool[weldCount];
-            foreach (var kv in edgeCounts)
+            foreach (var kv in edgeIds)
             {
-                if (kv.Value != 1) continue;
+                if (edgeCounts[kv.Value] != 1) continue;
                 openWeld[(int)(kv.Key >> 32)] = true;
                 openWeld[(int)(kv.Key & 0xFFFFFFFFu)] = true;
             }
@@ -1827,14 +1833,15 @@ namespace lilMCR.BodyStudio
                 int ib = _tris[t * 3 + 1];
                 int ic = _tris[t * 3 + 2];
                 int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
-                _edgePseudoNormals[t * 3 + 0] = LookupEdgeNormal(edgeNormSum, wa, wb, _faceNormals[t]);
-                _edgePseudoNormals[t * 3 + 1] = LookupEdgeNormal(edgeNormSum, wb, wc, _faceNormals[t]);
-                _edgePseudoNormals[t * 3 + 2] = LookupEdgeNormal(edgeNormSum, wc, wa, _faceNormals[t]);
-
                 byte f = 0;
-                if (wa != wb && edgeCounts.TryGetValue(EdgeKey(wa, wb), out int c0) && c0 == 1) f |= 1;
-                if (wb != wc && edgeCounts.TryGetValue(EdgeKey(wb, wc), out int c1) && c1 == 1) f |= 2;
-                if (wc != wa && edgeCounts.TryGetValue(EdgeKey(wc, wa), out int c2) && c2 == 1) f |= 4;
+                for (int side = 0; side < 3; side++)
+                {
+                    int e = edgeOf[t * 3 + side];
+                    Vector3 sum = e >= 0 ? edgeNormSum[e] : Vector3.zero;
+                    float sq = sum.sqrMagnitude;
+                    _edgePseudoNormals[t * 3 + side] = sq > 1e-16f ? sum * (1f / Mathf.Sqrt(sq)) : _faceNormals[t];
+                    if (e >= 0 && edgeCounts[e] == 1) f |= (byte)(1 << side);
+                }
                 if (openWeld[wa]) f |= 8;
                 if (openWeld[wb]) f |= 16;
                 if (openWeld[wc]) f |= 32;
@@ -1842,32 +1849,23 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static float SafeAngle(Vector3 u, Vector3 v)
+        private static float SafeAngle(Vector3 u, Vector3 v, float lu, float lv)
         {
-            float lu = u.magnitude;
-            float lv = v.magnitude;
             if (lu <= 1e-8f || lv <= 1e-8f) return 0f;
             float d = Mathf.Clamp(Vector3.Dot(u, v) / (lu * lv), -1f, 1f);
             return Mathf.Acos(d);
         }
 
-        private static void AccumulateEdgeNormal(Dictionary<ulong, Vector3> map, int w0, int w1, Vector3 fn)
+        private static int FindOrAddEdge(Dictionary<ulong, int> ids, int w0, int w1)
         {
-            if (w0 == w1) return;
+            if (w0 == w1) return -1;
             ulong key = EdgeKey(w0, w1);
-            map.TryGetValue(key, out Vector3 acc);
-            map[key] = acc + fn;
-        }
-
-        private static Vector3 LookupEdgeNormal(Dictionary<ulong, Vector3> map, int w0, int w1, Vector3 fallback)
-        {
-            if (w0 == w1) return fallback;
-            if (map.TryGetValue(EdgeKey(w0, w1), out Vector3 acc))
+            if (!ids.TryGetValue(key, out int id))
             {
-                float sq = acc.sqrMagnitude;
-                if (sq > 1e-16f) return acc * (1f / Mathf.Sqrt(sq));
+                id = ids.Count;
+                ids.Add(key, id);
             }
-            return fallback;
+            return id;
         }
 
         private static ulong EdgeKey(int a, int b)
@@ -1880,22 +1878,16 @@ namespace lilMCR.BodyStudio
         private int BuildRecursive(int start, int count)
         {
             int nodeIdx = _nodeCount++;
-            Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-            Vector3 cMin = bMin;
-            Vector3 cMax = bMax;
-
-            for (int i = start; i < start + count; i++)
-            {
-                int t = _triOrder[i];
-                bMin = Vector3.Min(bMin, _triMin[t]);
-                bMax = Vector3.Max(bMax, _triMax[t]);
-                cMin = Vector3.Min(cMin, _triCentroid[t]);
-                cMax = Vector3.Max(cMax, _triCentroid[t]);
-            }
-
+            int end = start + count;
             if (count <= LeafMaxTris)
             {
+                Vector3 bMin = _triMin[_triOrder[start]];
+                Vector3 bMax = _triMax[_triOrder[start]];
+                for (int i = start + 1; i < end; i++)
+                {
+                    bMin = Vector3.Min(bMin, _triMin[_triOrder[i]]);
+                    bMax = Vector3.Max(bMax, _triMax[_triOrder[i]]);
+                }
                 _nodes[nodeIdx] = new BvhNode
                 {
                     Min = bMin,
@@ -1907,33 +1899,50 @@ namespace lilMCR.BodyStudio
                 return nodeIdx;
             }
 
-            Vector3 cExt = cMax - cMin;
-            int axis = cExt.x >= cExt.y && cExt.x >= cExt.z ? 0 : (cExt.y >= cExt.z ? 1 : 2);
-            float split = 0.5f * (cMin[axis] + cMax[axis]);
+            // Every level visits all triangles, so this loop works on plain floats and on centroids kept in _triOrder order.
+            Vector3[] centroids = _triCentroid;
+            float minX = centroids[start].x, minY = centroids[start].y, minZ = centroids[start].z;
+            float maxX = minX, maxY = minY, maxZ = minZ;
+            for (int i = start + 1; i < end; i++)
+            {
+                ref readonly Vector3 c = ref centroids[i];
+                if (c.x < minX) minX = c.x;
+                if (c.x > maxX) maxX = c.x;
+                if (c.y < minY) minY = c.y;
+                if (c.y > maxY) maxY = c.y;
+                if (c.z < minZ) minZ = c.z;
+                if (c.z > maxZ) maxZ = c.z;
+            }
+
+            var ext = new Vector3(maxX - minX, maxY - minY, maxZ - minZ);
+            int axis = ext.x >= ext.y && ext.x >= ext.z ? 0 : (ext.y >= ext.z ? 1 : 2);
+            float split = axis == 0 ? 0.5f * (minX + maxX) : (axis == 1 ? 0.5f * (minY + maxY) : 0.5f * (minZ + maxZ));
 
             int mid = start;
-            for (int i = start; i < start + count; i++)
+            for (int i = start; i < end; i++)
             {
-                int t = _triOrder[i];
-                if (_triCentroid[t][axis] < split)
+                Vector3 c = centroids[i];
+                if ((axis == 0 ? c.x : (axis == 1 ? c.y : c.z)) < split)
                 {
-                    int tmp = _triOrder[mid];
+                    centroids[i] = centroids[mid];
+                    centroids[mid] = c;
+                    int t = _triOrder[i];
+                    _triOrder[i] = _triOrder[mid];
                     _triOrder[mid] = t;
-                    _triOrder[i] = tmp;
                     mid++;
                 }
             }
 
-            if (mid == start || mid == start + count)
+            if (mid == start || mid == end)
                 mid = start + count / 2;
 
             int left = BuildRecursive(start, mid - start);
-            int right = BuildRecursive(mid, start + count - mid);
+            int right = BuildRecursive(mid, end - mid);
 
             _nodes[nodeIdx] = new BvhNode
             {
-                Min = bMin,
-                Max = bMax,
+                Min = Vector3.Min(_nodes[left].Min, _nodes[right].Min),
+                Max = Vector3.Max(_nodes[left].Max, _nodes[right].Max),
                 LeftOrStart = left,
                 RightOrCount = right,
                 IsLeaf = false
