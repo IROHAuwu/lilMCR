@@ -83,7 +83,6 @@ namespace liltoon_MCR.MeshEditor
             public BoneWeight1[] BoneWeights;
             public Transform[] Bones;
             public Matrix4x4[] Bindposes;
-            public List<int[]> Submeshes = new List<int[]>();
             public List<MeshTopology> SubmeshTopologies = new List<MeshTopology>();
             public Dictionary<int, int[]> NonTriangleSubmeshIndices;
             public List<Material> Materials = new List<Material>();
@@ -1356,9 +1355,7 @@ namespace liltoon_MCR.MeshEditor
             Material[] mats = source.sharedMaterials;
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
-                MeshTopology topo = mesh.GetTopology(sm);
-                spec.SubmeshTopologies.Add(topo);
-                spec.Submeshes.Add(topo == MeshTopology.Triangles ? mesh.GetTriangles(sm) : mesh.GetIndices(sm));
+                spec.SubmeshTopologies.Add(mesh.GetTopology(sm));
                 // Unity does not draw a submesh without a slot: such a part stays without one.
                 if (mats != null && sm < mats.Length) spec.Materials.Add(MacaronCore.UnwrapPreviewMaterial(mats[sm]));
             }
@@ -1527,7 +1524,7 @@ namespace liltoon_MCR.MeshEditor
             // (slot animations and per-slot settings stay valid).
             int maxSm = 0;
             for (int i = 0; i < outTris.Count; i++) if (outTris[i].Submesh > maxSm) maxSm = outTris[i].Submesh;
-            var perSm = new List<int>[Math.Max(maxSm + 1, spec.Submeshes.Count)];
+            var perSm = new List<int>[Math.Max(maxSm + 1, spec.SubmeshTopologies.Count)];
             for (int i = 0; i < perSm.Length; i++) perSm[i] = new List<int>();
             for (int i = 0; i < outTris.Count; i++)
             {

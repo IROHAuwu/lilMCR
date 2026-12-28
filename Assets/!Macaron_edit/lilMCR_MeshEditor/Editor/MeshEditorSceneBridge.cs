@@ -31,7 +31,7 @@ namespace liltoon_MCR.MeshEditor
             get { return cachedRenderer != null && worldVerts != null && slotIndices != null && slotIndices.Length >= 3; }
         }
 
-        public void Bind(Renderer renderer, Mesh mesh, int slot, int[] submeshTris)
+        public void Bind(Renderer renderer, Mesh mesh, int[] submeshTris)
         {
             cachedRenderer = renderer;
             cachedMesh = mesh;

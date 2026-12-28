@@ -444,7 +444,7 @@ namespace liltoon_MCR.MeshEditor
             lines = new Vector3[tris.Length * 2];
             screenUV = new Vector3[displayUv.Length];
             BuildPickGridAndGroups();
-            if (sceneBridge != null) sceneBridge.Bind(source, mesh, slot, tris);
+            if (sceneBridge != null) sceneBridge.Bind(source, mesh, tris);
             loadedMeshDirty = EditorUtility.GetDirtyCount(mesh);
             error = "提示：UV 圖可超出 0–1 顯示；點擊 Scene 可直接挑選任何面片。";
             SceneView.RepaintAll();
