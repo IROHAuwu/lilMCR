@@ -1465,11 +1465,6 @@ float3 MCR_LightDirViewLocked(float3 d, int space, bool locked)
     return dirVS / max(length(dirVS), MCR_EPS);
 }
 
-float3 MCR_LightDirView(float3 d, float spaceValue)
-{
-    return MCR_LightDirViewLocked(d, (int)round(spaceValue), false);
-}
-
 // The light menu's world lock: 0 off, 1 on, 2 on without a PCSS light (MacaronShadowLock.cs). The build sets the keyword
 // only on materials whose lock is animated, so nobody else pays for it.
 float MCR_ShadowLock()
@@ -3934,7 +3929,7 @@ void Macaron_Adjust(inout lilFragData fd)
 
     #if !defined(LIL_PASS_FORWARDADD)
         // Fixed light direction for lilToon's shading (main light only; point / spot lights keep their own direction).
-        // Avatar space as in MCR_LightDirView: x = right seen from the front, y = up, z = toward the front.
+        // Avatar space as in MCR_LightDirViewLocked: x = right seen from the front, y = up, z = toward the front.
         float strength = saturate(_MCR_AdjLightStrength);
         [branch]
         if(strength > 0.0001)
