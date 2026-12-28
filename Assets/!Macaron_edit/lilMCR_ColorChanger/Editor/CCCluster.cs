@@ -48,6 +48,12 @@ namespace liltoon_MCR.ColorChanger
             public float w;
         }
 
+        struct Near
+        {
+            public Vector3 e, weighted;
+            public float w;
+        }
+
         public static List<CCCluster> Find(List<Vector3> samples, List<float> weights, Options opt, out CCSpace space)
         {
             space = opt.shadeAware ? CCSpace.Shade(CCSpace.WeightedMedianL(samples, weights)) : CCSpace.Plain;
@@ -85,36 +91,49 @@ namespace liltoon_MCR.ColorChanger
             float total = 0f;
             for(int i = 0; i < B; i++) { Bin b = bins[i]; b.e /= b.w; b.lab /= b.w; b.at = b.e; bins[i] = b; total += b.w; }
 
-            // Spatial hash of bins by kernel-sized cells for neighbor lookups.
-            var grid = new Dictionary<long, List<int>>();
+            // Spatial hash of bins by kernel-sized cells for neighbor lookups: place and weighted place of every bin of a cell.
+            var grid = new Dictionary<long, List<Near>>();
             for(int i = 0; i < B; i++)
             {
-                long k = Key(bins[i].e, h);
-                List<int> l;
-                if(!grid.TryGetValue(k, out l)) { l = new List<int>(); grid[k] = l; }
-                l.Add(i);
+                Bin b = bins[i];
+                long k = Key(b.e, h);
+                List<Near> l;
+                if(!grid.TryGetValue(k, out l)) { l = new List<Near>(); grid[k] = l; }
+                l.Add(new Near { e = b.e, weighted = b.e * b.w, w = b.w });
             }
+            var cells = new Dictionary<long, Near[]>(grid.Count);
+            foreach(var kv in grid) cells[kv.Key] = kv.Value.ToArray();
+            var around = new Near[27][];
 
             float h2 = h * h;
             for(int i = 0; i < B; i++)
             {
                 Vector3 x = bins[i].e;
+                int ax = int.MinValue, ay = 0, az = 0, found = 0;
                 for(int it = 0; it < 40; it++)
                 {
                     Vector3 sum = Vector3.zero; float sw = 0f;
                     int cx = Mathf.FloorToInt(x.x / h), cy = Mathf.FloorToInt(x.y / h), cz = Mathf.FloorToInt(x.z / h);
-                    for(int dx = -1; dx <= 1; dx++)
-                        for(int dy = -1; dy <= 1; dy++)
-                            for(int dz = -1; dz <= 1; dz++)
-                            {
-                                List<int> l;
-                                if(!grid.TryGetValue(Pack(cx + dx, cy + dy, cz + dz), out l)) continue;
-                                foreach(int j in l)
+                    if(cx != ax || cy != ay || cz != az)
+                    {
+                        ax = cx; ay = cy; az = cz; found = 0;
+                        for(int dx = -1; dx <= 1; dx++)
+                            for(int dy = -1; dy <= 1; dy++)
+                                for(int dz = -1; dz <= 1; dz++)
                                 {
-                                    if((bins[j].e - x).sqrMagnitude > h2) continue;
-                                    sum += bins[j].e * bins[j].w; sw += bins[j].w;
+                                    Near[] l;
+                                    if(cells.TryGetValue(Pack(cx + dx, cy + dy, cz + dz), out l)) around[found++] = l;
                                 }
-                            }
+                    }
+                    for(int c = 0; c < found; c++)
+                    {
+                        Near[] l = around[c];
+                        for(int j = 0; j < l.Length; j++)
+                        {
+                            if((l[j].e - x).sqrMagnitude > h2) continue;
+                            sum += l[j].weighted; sw += l[j].w;
+                        }
+                    }
                     if(sw <= 0f) break;
                     Vector3 nx = sum / sw;
                     bool done = (nx - x).sqrMagnitude < 1e-10f;
