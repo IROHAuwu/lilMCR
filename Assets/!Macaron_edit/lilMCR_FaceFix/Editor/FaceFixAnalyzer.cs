@@ -150,12 +150,10 @@ namespace lilMCR.FaceFix
         public bool hasFermataFt;
         public bool hasFermataNdmfMeshPatch;
         public bool hasTriturboFt;
-        public FtStandardMask detectedFtStandards;
         public int standardFtShapeCount;
         public bool hasJawOpenFt;
         public bool hasOtherFtPlugin;
         public bool hasFtFxParameters;
-        public bool hasVrcStandardShapes;
         public bool hasMmdStandardShapes;
         public bool HasAnyFtSystem => hasVrcNativeFt || hasFermataFt || hasTriturboFt || hasOtherFtPlugin || hasFtFxParameters || standardFtShapeCount >= 8;
         public readonly HashSet<int> visemeIndices = new HashSet<int>();
@@ -329,8 +327,8 @@ namespace lilMCR.FaceFix
 
             int descriptorBlinkIdx;
             HashSet<int> descriptorVisemes = CollectDescriptorBindings(avatarRoot, smr, c, out descriptorBlinkIdx);
-            FaceFixStandardFt.AnalyzeMeshFtSignature(mesh, out c.detectedFtStandards, out c.standardFtShapeCount, out c.hasJawOpenFt, out int ftLeftBlink, out int ftRightBlink, out FtStandardRole[] ftRoles);
-            FaceFixStandardFt.AnalyzeMeshVrcMmdSignature(mesh, out c.hasVrcStandardShapes, out c.hasMmdStandardShapes, out int vrcMmdLeftBlink, out int vrcMmdRightBlink, out VrcMmdRole[] vrcMmdRoles);
+            FaceFixStandardFt.AnalyzeMeshFtSignature(mesh, out c.standardFtShapeCount, out c.hasJawOpenFt, out int ftLeftBlink, out int ftRightBlink, out FtStandardRole[] ftRoles);
+            FaceFixStandardFt.AnalyzeMeshVrcMmdSignature(mesh, out c.hasMmdStandardShapes, out int vrcMmdLeftBlink, out int vrcMmdRightBlink, out VrcMmdRole[] vrcMmdRoles);
             DetectThirdPartyFtSystems(avatarRoot, smr, c);
             if (rememberedKeys != null)
             {

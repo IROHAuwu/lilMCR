@@ -4,16 +4,6 @@ using UnityEngine;
 
 namespace lilMCR.FaceFix
 {
-    [Flags]
-    internal enum FtStandardMask
-    {
-        None = 0,
-        UnifiedExpressions = 1 << 0,
-        ARKit = 1 << 1,
-        SRanipal = 1 << 2,
-        MetaMovement = 1 << 3,
-    }
-
     internal enum FtStandardRole
     {
         None = 0,
@@ -198,40 +188,6 @@ namespace lilMCR.FaceFix
             "mdl", "mdr", "mpl", "mpr", "mrl", "mru", "msu", "msl2", "ec", "ecl", "ecr", "jo", "mc"
         };
 
-        // Exclusive signature keys per standard for accurate UI reporting
-        static readonly HashSet<string> UeExclusiveKeys = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "eyeclosed", "eyeclosedleft", "eyeclosedright", "eyeclosedjoyful",
-            "browpinchleft", "browpinchright", "browlowererleft", "browlowererright",
-            "mouthclosed", "lipsuckupper", "lipsucklower", "lipfunnelupper", "lipfunnellower",
-            "mouthraiserupper", "mouthraiserlower", "mouthcornerpullleft", "mouthcornerpullright",
-            "mouthsadleft", "mouthsadright", "mouthtightenerleft", "mouthtightenerright",
-            "eyeirissmall", "eyedilation", "eyeconstrict", "tongueroll", "tonguebenddown", "tonguecurlup"
-        };
-
-        static readonly HashSet<string> ArkitExclusiveKeys = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "eyeblinkleft", "eyeblinkright", "mouthclose", "browdownleft", "browdownright",
-            "mouthshrugupper", "mouthshruglower", "mouthrollupper", "mouthrolllower",
-            "mouthfunnel", "mouthpucker", "mouthleft", "mouthright"
-        };
-
-        static readonly HashSet<string> SranipalExclusiveKeys = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "eyeleftblink", "eyerightblink", "eyeleftwide", "eyerightwide",
-            "eyeleftsqueeze", "eyerightsqueeze", "mouthapeshape", "mouthoshape", "mouthpout",
-            "mouthupperoverturn", "mouthloweroverturn", "mouthloweroverlay",
-            "tonguelongstep1", "tonguelongstep2"
-        };
-
-        static readonly HashSet<string> MetaExclusiveKeys = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "eyesclosedl", "eyesclosedr", "jawdrop", "lipstoward",
-            "lidtightenerl", "lidtightenerr", "upperlidraiserl", "upperlidraiserr",
-            "innerbrowraiserl", "innerbrowraiserr", "lipcornerpullerl", "lipcornerpullerr",
-            "lipfunnelerlt", "lipsucklt", "chinraisert", "chinraiserb", "nosewrinklerl"
-        };
-
         public static FtStandardRole ClassifyStandardFt(string shapeName)
         {
             if (string.IsNullOrEmpty(shapeName)) return FtStandardRole.None;
@@ -264,14 +220,12 @@ namespace lilMCR.FaceFix
 
         public static void AnalyzeMeshFtSignature(
             Mesh mesh,
-            out FtStandardMask standards,
             out int standardMatchCount,
             out bool hasJawOpenFt,
             out int leftBlinkFtIdx,
             out int rightBlinkFtIdx,
             out FtStandardRole[] roles)
         {
-            standards = FtStandardMask.None;
             standardMatchCount = 0;
             hasJawOpenFt = false;
             leftBlinkFtIdx = -1;
@@ -285,7 +239,6 @@ namespace lilMCR.FaceFix
 
             int sc = mesh.blendShapeCount;
             roles = new FtStandardRole[sc];
-            int ueHits = 0, arkitHits = 0, sranipalHits = 0, metaHits = 0;
 
             for (int i = 0; i < sc; i++)
             {
@@ -303,20 +256,7 @@ namespace lilMCR.FaceFix
                     if (isL && leftBlinkFtIdx < 0) leftBlinkFtIdx = i;
                     if (isR && rightBlinkFtIdx < 0) rightBlinkFtIdx = i;
                 }
-
-                string norm = NormalizeKey(StripKnownFtPrefix(sn.Trim()));
-                if (UeExclusiveKeys.Contains(norm)) ueHits++;
-                if (ArkitExclusiveKeys.Contains(norm)) arkitHits++;
-                if (SranipalExclusiveKeys.Contains(norm)) sranipalHits++;
-                if (MetaExclusiveKeys.Contains(norm)) metaHits++;
             }
-
-            if (ueHits >= 2) standards |= FtStandardMask.UnifiedExpressions;
-            if (arkitHits >= 2) standards |= FtStandardMask.ARKit;
-            if (sranipalHits >= 2) standards |= FtStandardMask.SRanipal;
-            if (metaHits >= 2) standards |= FtStandardMask.MetaMovement;
-            if (standards == FtStandardMask.None && standardMatchCount >= 8)
-                standards |= FtStandardMask.UnifiedExpressions;
         }
 
         static readonly HashSet<string> VrcBlinkKeys = new HashSet<string>(StringComparer.Ordinal)
@@ -410,13 +350,11 @@ namespace lilMCR.FaceFix
 
         public static void AnalyzeMeshVrcMmdSignature(
             Mesh mesh,
-            out bool hasVrcStandard,
             out bool hasMmdStandard,
             out int leftBlinkIdx,
             out int rightBlinkIdx,
             out VrcMmdRole[] roles)
         {
-            hasVrcStandard = false;
             hasMmdStandard = false;
             leftBlinkIdx = -1;
             rightBlinkIdx = -1;
@@ -429,8 +367,7 @@ namespace lilMCR.FaceFix
 
             int sc = mesh.blendShapeCount;
             roles = new VrcMmdRole[sc];
-            int vrcHits = 0, mmdHits = 0;
-            bool vrcHasViseme = false, vrcHasEye = false;
+            int mmdHits = 0;
             int vrcLeft = -1, vrcRight = -1;
             int mmdLeft = -1, mmdRight = -1;
 
@@ -445,10 +382,6 @@ namespace lilMCR.FaceFix
                 string lower = t.ToLowerInvariant();
                 if (role == VrcMmdRole.VrcBlink || role == VrcMmdRole.VrcEyeLookNonClosure || role == VrcMmdRole.VrcViseme)
                 {
-                    vrcHits++;
-                    if (role == VrcMmdRole.VrcViseme) vrcHasViseme = true;
-                    else vrcHasEye = true;
-
                     if (lower == "vrc.blink_left" && vrcLeft < 0) vrcLeft = i;
                     else if (lower == "vrc.blink_right" && vrcRight < 0) vrcRight = i;
                 }
@@ -463,7 +396,6 @@ namespace lilMCR.FaceFix
                 }
             }
 
-            hasVrcStandard = vrcHits >= 2 || (vrcHasViseme && vrcHasEye);
             hasMmdStandard = mmdHits >= 5;
 
             if (vrcLeft >= 0 && vrcRight >= 0)
@@ -476,17 +408,6 @@ namespace lilMCR.FaceFix
                 leftBlinkIdx = mmdLeft;
                 rightBlinkIdx = mmdRight;
             }
-        }
-
-        public static string FormatStandardsList(FtStandardMask standards)
-        {
-            if (standards == FtStandardMask.None) return "";
-            var parts = new List<string>(4);
-            if ((standards & FtStandardMask.UnifiedExpressions) != 0) parts.Add("Unified Expressions");
-            if ((standards & FtStandardMask.ARKit) != 0) parts.Add("ARKit");
-            if ((standards & FtStandardMask.SRanipal) != 0) parts.Add("SRanipal");
-            if ((standards & FtStandardMask.MetaMovement) != 0) parts.Add("Meta Movement");
-            return string.Join(", ", parts);
         }
 
         static FtStandardRole ClassifyNormalizedSingleKey(string norm)
