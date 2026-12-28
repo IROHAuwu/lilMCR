@@ -428,7 +428,6 @@ namespace Macaron.Hair
                 w.mesh.UploadMeshData(false);
                 result.outputs[w.renderer] = new RendererState(w.mesh, w.materials.ToArray());
             }
-            works.Clear();
         }
 
         // Works are collected per build call; Build is not re-entrant (editor main thread only).
@@ -722,7 +721,7 @@ namespace Macaron.Hair
             target.EnableKeyword(MacaronCore.KeywordIndent);
         }
 
-        static void DisableDepthFxAndSync(Material m, bool clearMasks = false)
+        static void DisableDepthFxAndSync(Material m)
         {
             bool keepIndent = m.IsKeywordEnabled(MacaronCore.KeywordIndent)
                 || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
@@ -733,32 +732,29 @@ namespace Macaron.Hair
             if (m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
             if (m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
             if (m.HasProperty("_MCR_UzuEnable")) m.SetFloat("_MCR_UzuEnable", 0f);
-            if (clearMasks)
+            // Disable occlusion, contact shadow, depth rim, and uzumore masks, while preserving Skin Press masks if active.
+            bool keepGlobalForIndent = keepIndent && m.HasProperty("_MCR_IndentMaskSource") && m.GetFloat("_MCR_IndentMaskSource") > 0.5f;
+            foreach (var prop in MacaronCore.MaskTextureProps)
             {
-                // Disable occlusion, contact shadow, depth rim, and uzumore masks, while preserving Skin Press masks if active.
-                bool keepGlobalForIndent = keepIndent && m.HasProperty("_MCR_IndentMaskSource") && m.GetFloat("_MCR_IndentMaskSource") > 0.5f;
-                foreach (var prop in MacaronCore.MaskTextureProps)
-                {
-                    if (keepIndent && prop == "_MCR_IndentMask") continue;
-                    // The droplets stay on with Skin Press: keep them out of the masked parts.
-                    if (keepIndent && prop == MacaronCore.PropDropletMask) continue;
-                    if (keepGlobalForIndent && prop == "_MCR_GlobalMask") continue;
-                    if (m.HasProperty(prop)) m.SetTexture(prop, null);
-                }
+                if (keepIndent && prop == "_MCR_IndentMask") continue;
+                // The droplets stay on with Skin Press: keep them out of the masked parts.
+                if (keepIndent && prop == MacaronCore.PropDropletMask) continue;
+                if (keepGlobalForIndent && prop == "_MCR_GlobalMask") continue;
+                if (m.HasProperty(prop)) m.SetTexture(prop, null);
             }
             if (MacaronCore.IsMacaronMaterial(m))
                 SyncKeywordsFromSource(m, m, false);
             else if (m.HasProperty("_MCR_Active"))
             {
                 m.EnableKeyword("_MCR_NO_DEPTH_FX");
-                if (clearMasks && !keepIndent) m.DisableKeyword("_MCR_MASKS_ON");
+                if (!keepIndent) m.DisableKeyword("_MCR_MASKS_ON");
             }
         }
 
         static Material MakeAreaMaterial(Material src)
         {
             var m = CloneStandalone(src);
-            DisableDepthFxAndSync(m, true);
+            DisableDepthFxAndSync(m);
             if (MacaronCore.IsMacaronMaterial(m)) MacaronCore.SyncCapturePass(m);
             return m;
         }
@@ -1115,7 +1111,7 @@ namespace Macaron.Hair
             // lilMCR on this layer would read the camera depth texture, where (semi-)transparent hair is stored with
             // lilMCR's 8x8 ordered dither: its occlusion / contact shadow prints that pattern as dark squares on the
             // hair over the eyes. The layer is only a tint over the eyes, so lilMCR's depth fx are off on it.
-            if (occlusionOff) DisableDepthFxAndSync(m, true);
+            if (occlusionOff) DisableDepthFxAndSync(m);
             return m;
         }
 

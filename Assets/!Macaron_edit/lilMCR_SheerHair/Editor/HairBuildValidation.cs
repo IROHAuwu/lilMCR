@@ -60,11 +60,6 @@ namespace Macaron.Hair
             return targets;
         }
 
-        public static bool HasHairRenderer(MacaronSheerHair s)
-        {
-            return s && CollectHair(s, HairInput.FromRenderers(s), null).Count != 0;
-        }
-
         internal static string Prepare(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input,
             out List<HairTarget> targets, out List<FaceSelection> selection, List<string> warnings = null)
         {
@@ -147,12 +142,9 @@ namespace Macaron.Hair
             return null;
         }
 
-        public static MacaronSheerHair FirstMissingHair(GameObject root) => FirstInvalid(root, out _);
-
         public static string Title => HT.T("Sheer Hair 設定未完成");
         public static string Details => HT.T("請指定頭髮 Renderer，並勾選至少一個含三角形的 lilToon 或 lilMCR 頭髮材質槽。FakeShadow 不能單獨使用。");
         public static string Okay => HT.T("確定");
-        public static string Locate => HT.T("定位 Sheer Hair 元件");
 
         public static string PathWithin(GameObject root, Component component)
         {

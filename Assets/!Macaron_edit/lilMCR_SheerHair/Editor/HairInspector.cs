@@ -632,7 +632,6 @@ namespace Macaron.Hair
             EditorGUILayout.LabelField(HT.T("透出區域"), EditorStyles.miniBoldLabel);
             EditorGUILayout.LabelField(count > 0 ? HT.F("已選 {0} 個三角面（橘色）", count) : HT.T("尚未選取眼睛／眉毛。"),
                 count > 0 ? EditorStyles.label : EditorStyles.boldLabel);
-            var old = GUI.backgroundColor;
             if (GUILayout.Button(HT.T("UV 選取…"), GUILayout.Height(26f))) HairUvWindow.Open(s);
             using (new EditorGUILayout.HorizontalScope())
             {
