@@ -53,8 +53,8 @@ public static class LookChecks
 
     static string On(Material m) { return string.Join(" ", Keywords.Where(m.IsKeywordEnabled)); }
 
-    // Only the part of the sync that belongs to the looks: Lite and Fur do not declare the occlusion method keywords, so
-    // the complete sync has always reported a change for them.
+    // Only the part of the sync that belongs to the looks: Fur does not declare the occlusion method keywords, so
+    // the complete sync has always reported a change for it.
     static bool Settled(Material m)
     {
         return !(bool)typeof(MacaronCore).GetMethod("SyncLook", Any).Invoke(null, new object[] { m, MacaronLook.None, false, false });
@@ -782,6 +782,25 @@ public static class LookChecks
         Require(!ssao.IsKeywordEnabled(MacaronCore.KeywordGtaoNoWide), "SSAO has a second variant");
     }
 
+    // The project scan takes back occlusion keywords that contradict the settings, and never sets one: an animation may need the rest.
+    static void ScanClearsWrongOcclusionKeywords()
+    {
+        MethodInfo sync = typeof(MacaronCore).GetMethods(Any).Single(x => x.Name == "SyncShaderKeywords" && x.GetParameters().Length > 3);
+        string[] all = { MacaronCore.KeywordOccSSAO, MacaronCore.KeywordOccRay, MacaronCore.KeywordOccGTAO, MacaronCore.KeywordOccSoft, MacaronCore.KeywordNoDepthFx };
+        foreach (string shader in new[] { Main, "Macaron/lilToonLite" })
+            foreach (bool on in new[] { true, false })
+                foreach (string[] held in new[] { all, new string[0] })
+                {
+                    Material m = New(shader);
+                    foreach (string prop in new[] { "_MCR_OccEnable", "_MCR_ShadowEnable", "_MCR_DepthRimEnable" }) m.SetFloat(prop, on ? 1f : 0f);
+                    m.SetFloat(MacaronCore.PropOccMethod, 2f);
+                    foreach (string k in all) if (held.Contains(k)) m.EnableKeyword(k); else m.DisableKeyword(k);
+                    sync.Invoke(null, new object[] { m, false, false, false, false, false, false, MacaronLook.None });
+                    string want = held.Length == 0 ? "" : on ? MacaronCore.KeywordOccGTAO : MacaronCore.KeywordNoDepthFx;
+                    Require(string.Join(" ", all.Where(m.IsKeywordEnabled)) == want, shader + ", depth effects " + on + ": " + string.Join(" ", all.Where(m.IsKeywordEnabled)));
+                }
+    }
+
     static void AnimatedSwitches()
     {
         var root = new GameObject("LookCheckAvatar");
@@ -1471,7 +1490,7 @@ public static class LookChecks
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
                 ShadowPassesKnowTheFog, BlackLightLeavesOutFur,
                 PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight, PcssReachOfScaledAvatars, PcssScaleBuild,
-                BuildClone, WorldLockOnlyWhereAnimated, NoWideBandOnlyAtZero, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
+                BuildClone, WorldLockOnlyWhereAnimated, NoWideBandOnlyAtZero, ScanClearsWrongOcclusionKeywords, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)

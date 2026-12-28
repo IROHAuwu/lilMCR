@@ -852,8 +852,21 @@ namespace liltoon_MCR
                     }
                 }
             }
+            else if(!m.isVariant && ClearWrongDepthKeywords(m)) changed = true;
             if(SyncLook(m, keepLook, forBuildClone, true)) changed = true;
             return changed || blueNoiseChanged;
+        }
+
+        // The project scan does not know what is animated, so it never sets these keywords. It only takes back those that the
+        // settings contradict: a Lite material saved before its shader declared them can still hold every one it ever had.
+        private static bool ClearWrongDepthKeywords(Material m)
+        {
+            bool changed = false;
+            if(UsesDepthFeatures(m)) changed |= SetKeyword(m, KeywordNoDepthFx, false, true);
+            int method = m.IsKeywordEnabled(KeywordNoDepthFx) || !m.HasProperty(PropOccMethod) ? -1 : Mathf.RoundToInt(m.GetFloat(PropOccMethod));
+            for(int i = 0; i < OccMethodKeywords.Length; i++)
+                if(i != method) changed |= SetKeyword(m, OccMethodKeywords[i], false, true);
+            return changed;
         }
 
         /// <summary>True when an animation clip on avatar (other than the Light Adjuster's), a Menu Studio control or a VRCFury component

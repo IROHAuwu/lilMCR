@@ -17,7 +17,7 @@ namespace liltoon_MCR
     [InitializeOnLoad]
     internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
     {
-        private const string ScanVersion = "4";   // 3: occlusion method keywords (_MCR_OCC_*), 4: occlusion blue noise
+        private const string ScanVersion = "5";   // 3: occlusion method keywords (_MCR_OCC_*), 4: occlusion blue noise, 5: the same keywords in Lite
         private const string StampPath = "Library/lilMCR_KeywordScan.txt";
 
         static MacaronKeywordAutoSync()
