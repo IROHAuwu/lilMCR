@@ -15,7 +15,7 @@ export const CHANGELOG = [
       },
       {
         "k": "fix",
-        "t": "Body Studio／Sheer Hair：Avatar Optimizer（AAO）のメッシュ削除コンポーネントを付けた部分だけ、編集中のプレビューで床の高さ・全体の大きさ・体型などの変更についてこない問題を修正"
+        "t": "Body Studio：Avatar Optimizer（AAO）のメッシュ削除コンポーネントを付けた部分や、Sheer Hair を使っている髪と顔が、編集中のプレビューで床の高さ・全体の大きさ・体型などの変更についてこない問題を修正（スライダーを離すと反映されます。アップロード後の見た目には影響ありません）"
       },
       {
         "k": "fix",
@@ -37,7 +37,7 @@ export const CHANGELOG = [
       },
       {
         "k": "fix",
-        "t": "Body Studio／Sheer Hair：修正裝了 Avatar Optimizer（AAO）移除網格元件的部位，在編輯時的預覽中不會跟著地板高度、整體大小與體型等調整變動的問題"
+        "t": "Body Studio：修正裝了 Avatar Optimizer（AAO）移除網格元件的部位，以及使用 Sheer Hair 的頭髮與臉，在編輯時的預覽中不會跟著地板高度、整體大小與體型等調整變動的問題（放開滑桿後就會更新；上傳後的外觀不受影響）"
       },
       {
         "k": "fix",
