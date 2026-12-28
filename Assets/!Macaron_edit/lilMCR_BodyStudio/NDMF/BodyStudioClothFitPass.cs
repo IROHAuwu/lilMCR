@@ -1163,7 +1163,7 @@ namespace lilMCR.BodyStudio
                     Vector3 hu = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, u, w);
                     Vector3 rw = b[w] - hu;
                     r[w] = rw;
-                    Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
+                    ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], in weldNormal[w], in rw, out Vector3 zw);
                     z[w] = zw;
                     p[w] = zw;
                     bb += Vector3.Dot(b[w], b[w]);
@@ -1183,7 +1183,7 @@ namespace lilMCR.BodyStudio
                         Vector3 hu = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, u, w);
                         Vector3 rw = b[w] - hu;
                         r[w] = rw;
-                        Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
+                        ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], in weldNormal[w], in rw, out Vector3 zw);
                         z[w] = zw;
                         p[w] = zw;
                         localBb += Vector3.Dot(b[w], b[w]);
@@ -1217,7 +1217,7 @@ namespace lilMCR.BodyStudio
                     {
                         Vector3 qv = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, p, w);
                         q[w] = qv;
-                        pq += Vector3.Dot(p[w], qv);
+                        pq += Dot(in p[w], in qv);
                     }
                 }
                 else
@@ -1229,7 +1229,7 @@ namespace lilMCR.BodyStudio
                         {
                             Vector3 qv = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, p, w);
                             q[w] = qv;
-                            localPq += Vector3.Dot(p[w], qv);
+                            localPq += Dot(in p[w], in qv);
                         }
                         lock (dotLock) pq += localPq;
                     });
@@ -1248,13 +1248,10 @@ namespace lilMCR.BodyStudio
                 {
                     for (int w = 0; w < wc; w++)
                     {
-                        u[w] += alpha * p[w];
-                        Vector3 rw = r[w] - alpha * q[w];
-                        r[w] = rw;
-                        Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
-                        z[w] = zw;
-                        rr += Vector3.Dot(rw, rw);
-                        rzNext += Vector3.Dot(rw, zw);
+                        AdvanceRow(alpha, in p[w], in q[w], ref u[w], ref r[w]);
+                        ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], in weldNormal[w], in r[w], out z[w]);
+                        rr += Dot(in r[w], in r[w]);
+                        rzNext += Dot(in r[w], in z[w]);
                     }
                 }
                 else
@@ -1265,13 +1262,10 @@ namespace lilMCR.BodyStudio
                         double localRz = 0.0;
                         for (int w = range.Item1; w < range.Item2; w++)
                         {
-                            u[w] += alpha * p[w];
-                            Vector3 rw = r[w] - alpha * q[w];
-                            r[w] = rw;
-                            Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
-                            z[w] = zw;
-                            localRr += Vector3.Dot(rw, rw);
-                            localRz += Vector3.Dot(rw, zw);
+                            AdvanceRow(alpha, in p[w], in q[w], ref u[w], ref r[w]);
+                            ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], in weldNormal[w], in r[w], out z[w]);
+                            localRr += Dot(in r[w], in r[w]);
+                            localRz += Dot(in r[w], in z[w]);
                         }
                         lock (dotLock)
                         {
@@ -1290,14 +1284,14 @@ namespace lilMCR.BodyStudio
                 if (pcgPart == null)
                 {
                     for (int w = 0; w < wc; w++)
-                        p[w] = z[w] + beta * p[w];
+                        NextDirection(in z[w], beta, ref p[w]);
                 }
                 else
                 {
                     Parallel.ForEach(pcgPart, range =>
                     {
                         for (int w = range.Item1; w < range.Item2; w++)
-                            p[w] = z[w] + beta * p[w];
+                            NextDirection(in z[w], beta, ref p[w]);
                     });
                 }
             }
@@ -1341,19 +1335,52 @@ namespace lilMCR.BodyStudio
             return new Vector3(x, y, z);
         }
 
-        private static Vector3 ApplyShermanMorrisonPrecond(
+        // Per axis like ComputeRowMatVec. The casts round where the vector operators do, so the result stays the same to the bit.
+        private static float Dot(in Vector3 a, in Vector3 b)
+        {
+            return a.x * b.x + a.y * b.y + a.z * b.z;
+        }
+
+        private static void AdvanceRow(float alpha, in Vector3 p, in Vector3 q, ref Vector3 u, ref Vector3 r)
+        {
+            u.x += (float)(p.x * alpha);
+            u.y += (float)(p.y * alpha);
+            u.z += (float)(p.z * alpha);
+            r.x -= (float)(q.x * alpha);
+            r.y -= (float)(q.y * alpha);
+            r.z -= (float)(q.z * alpha);
+        }
+
+        private static void NextDirection(in Vector3 z, float beta, ref Vector3 p)
+        {
+            p.x = z.x + (float)(p.x * beta);
+            p.y = z.y + (float)(p.y * beta);
+            p.z = z.z + (float)(p.z * beta);
+        }
+
+        private static void ApplyShermanMorrisonPrecond(
             float alpha,
             float wContact,
             float wTan,
             bool isActive,
-            Vector3 n,
-            Vector3 r)
+            in Vector3 n,
+            in Vector3 r,
+            out Vector3 z)
         {
-            if (!isActive) return r * (1f / Mathf.Max(1e-8f, alpha));
-            float alphaEff = Mathf.Max(1e-8f, alpha + wTan);
-            float wNormal = wContact - wTan;
-            float factor = wNormal / (alphaEff + wNormal);
-            return (r - n * (factor * Vector3.Dot(n, r))) * (1f / alphaEff);
+            float x = r.x, y = r.y, zz = r.z;
+            float alphaEff = Mathf.Max(1e-8f, isActive ? alpha + wTan : alpha);
+            if (isActive)
+            {
+                float wNormal = wContact - wTan;
+                float along = (float)(wNormal / (alphaEff + wNormal)) * Dot(in n, in r);
+                x -= (float)(n.x * along);
+                y -= (float)(n.y * along);
+                zz -= (float)(n.z * along);
+            }
+            float inv = 1f / alphaEff;
+            z.x = x * inv;
+            z.y = y * inv;
+            z.z = zz * inv;
         }
 
         private static bool HasInvalidVectors(Vector3[] arr)
