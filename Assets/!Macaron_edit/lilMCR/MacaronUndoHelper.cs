@@ -127,13 +127,6 @@ namespace liltoon_MCR
             return marker != null && marker.name.StartsWith(prefix, StringComparison.Ordinal)
                 && int.TryParse(marker.name.Substring(prefix.Length), out revision);
         }
-
-        /// <summary>Subscribes when <paramref name="subscribed"/> is true, or unsubscribes when false.</summary>
-        public static void SetSubscribed(Action callback, bool subscribed)
-        {
-            if(subscribed) Subscribe(callback);
-            else Unsubscribe(callback);
-        }
     }
 }
 #endif

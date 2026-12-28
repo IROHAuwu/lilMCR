@@ -485,37 +485,6 @@ namespace liltoon_MCR
             if(slot < 0) RecompositeDependentSlots(renderer);
         }
 
-        /// <summary>Removes a named overlay layer from all slots of <paramref name="renderer"/>.</summary>
-        public static void RemovePropertyBlockLayer(Renderer renderer, string layerId)
-        {
-            if(renderer == null || string.IsNullOrEmpty(layerId) || s_mpbStates.Count == 0) return;
-            s_mpbKeyScratch.Clear();
-            foreach(var kv in s_mpbStates)
-            {
-                if(ReferenceEquals(kv.Key.Renderer, renderer)) s_mpbKeyScratch.Add(kv.Key);
-            }
-            bool wholeChanged = false;
-            for(int i = 0; i < s_mpbKeyScratch.Count; i++)
-            {
-                MpbKey key = s_mpbKeyScratch[i];
-                if(!s_mpbStates.TryGetValue(key, out MpbTargetState state)) continue;
-                if(!RemoveLayer(state.Layers, layerId)) continue;
-                if(state.Layers.Count == 0)
-                {
-                    RestoreBaseline(state);
-                    s_mpbStates.Remove(key);
-                }
-                else
-                {
-                    Recomposite(state);
-                }
-                if(key.Slot < 0) wholeChanged = true;
-            }
-            s_mpbKeyScratch.Clear();
-            UpdateMpbBeforeRenderHook();
-            if(wholeChanged) RecompositeDependentSlots(renderer);
-        }
-
         /// <summary>Removes a named overlay layer from every tracked renderer in the editor.</summary>
         public static void ClearPropertyBlockLayer(string layerId)
         {

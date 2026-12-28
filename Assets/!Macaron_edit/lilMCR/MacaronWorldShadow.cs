@@ -15,7 +15,6 @@ namespace liltoon_MCR
     // Editor-only authoring tool. The generated objects use only Unity / VRChat components (and Modular Avatar for the menu).
     public class MacaronWorldShadow : EditorWindow
     {
-        public const string ObjectName = MacaronContainer.WorldShadowName;
         public const string CapturePath = "Heading/Direction/Capture";
         public const string ProjectionPath = "Heading/Direction/Projection";
         // VRChat places the name plate and the chat box above the renderer bounds it measures while the avatar loads, inactive
@@ -108,15 +107,6 @@ namespace liltoon_MCR
                 var root = MacaronCore.FindAvatarRoot(selected.transform);
                 w.avatar = root != null ? root.gameObject : selected;
             }
-            w.legacyDirty = true;
-        }
-
-        public static void OpenFor(GameObject target)
-        {
-            Open();
-            if(!PcssInstalled) return;
-            var w = GetWindow<MacaronWorldShadow>();
-            w.avatar = target;
             w.legacyDirty = true;
         }
 
