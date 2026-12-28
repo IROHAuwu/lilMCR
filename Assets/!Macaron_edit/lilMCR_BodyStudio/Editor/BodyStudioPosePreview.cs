@@ -100,7 +100,7 @@ namespace lilMCR.BodyStudio
 
         private static void OnPreviewStateChanged()
         {
-            if (s_suppressStateCallback || !IsActive || s_targetAvatar == null || s_activeClip == null)
+            if (s_suppressStateCallback || !IsActive)
                 return;
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 return;
@@ -247,15 +247,6 @@ namespace lilMCR.BodyStudio
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
             s_restLocalByTf.Clear();
-            s_deformedRestWorldByTf.Clear();
-            s_postRestWorldByTf.Clear();
-            s_cachedBoneTargets = null;
-            s_maSourceBones = null;
-            s_cachedBoneMap = null;
-            s_hipsBone = null;
-            s_floorPivot = null;
-            s_floorDeltaY = 0f;
-            s_overallHeight = 1f;
 
             // Snapshot clean T/A world matrices for every transform under avatarRoot so 2D & 3D pose previews can map
             // Modular Avatar MergeArmature / BoneProxy outfits and deformed rest meshes onto the live posed skeleton.
