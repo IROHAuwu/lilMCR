@@ -60,7 +60,7 @@ namespace liltoon_MCR.ColorChanger
                     Debug.LogWarning("[lilMCR Color Changer] " + comp.name + ": " + CCText.T(CCText.OtherAvatar), comp);
                     continue;
                 }
-                using(var session = new CCSession())
+                using(var session = new CCSession { onlyUsed = true })
                 {
                     try
                     {

@@ -163,6 +163,9 @@ namespace liltoon_MCR.ColorChanger
 
         public CCSession hairColors;
 
+        // Analyze only what the settings recolor: for a build, which generates once with the same settings.
+        public bool onlyUsed;
+
         public static CCOutfitSettings HairAsOutfit(CCHairSettings h)
         {
             return new CCOutfitSettings
@@ -211,6 +214,15 @@ namespace liltoon_MCR.ColorChanger
                     foreach(var s in slots) s.eyeTriangles = CCMesh.EyeTriangles(s, eyeBones);
             }
 
+            bool useOutfit = outfitAnalysis, useHair = true, useHairColors = outfitAnalysis, useEyes = true;
+            if(onlyUsed && settings != null)
+            {
+                useOutfit &= settings.outfit.enabled && settings.outfit.customized;
+                useHair = settings.hair.enabled;
+                useHairColors &= useHair && (settings.hair.mode == 1 || settings.hair.autoStreaks);
+                useEyes = settings.eyes.recolor;
+            }
+
             var rules = new RuleSet(settings != null ? settings.materialRules : null);
 
             foreach(var s in slots)
@@ -250,14 +262,15 @@ namespace liltoon_MCR.ColorChanger
                 CCMesh.LoadGeometry(s);
                 switch(c)
                 {
-                    case CCCategory.Outfit: if(outfitAnalysis) AddToJob(outfitJobs, s, c, true); break;
-                    case CCCategory.Eye: AddToJob(eyeJobs, s, c, false); break;
-                    default: AddToJob(hairJobs, s, c, false); break;
+                    case CCCategory.Outfit: if(useOutfit) AddToJob(outfitJobs, s, c, true); break;
+                    case CCCategory.Eye: if(useEyes) AddToJob(eyeJobs, s, c, false); break;
+                    default: if(useHair) AddToJob(hairJobs, s, c, false); break;
                 }
             }
 
             foreach(var s in slots)
             {
+                if(!useEyes) break;
                 if(s.eyeTriangles == null || s.eyeTriangles.Length < 12) continue;
                 CCMaterialEntry e = materials.FirstOrDefault(x => x.key == CCMaterials.Key(s.material));
                 if(e == null || !e.supported || e.category != CCCategory.Skip) continue;
@@ -289,7 +302,7 @@ namespace liltoon_MCR.ColorChanger
                 if(m.category != CCCategory.Skip && CCMaterials.HasGradationMap(m.material))
                     warnings.Add(CCText.F("「{0}」使用了漸層映射（Gradation Map），換色結果可能和預覽不同。", m.material.name));
 
-            if(outfitAnalysis && hairJobs.Any(j => j.category == CCCategory.Hair))
+            if(useHairColors && hairJobs.Any(j => j.category == CCCategory.Hair))
             {
                 hairColors = new CCSession();
                 hairColors.AnalyzeHairOf(this);
