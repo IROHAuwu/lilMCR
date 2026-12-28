@@ -1850,7 +1850,7 @@ namespace lilMCR.BodyStudio
             _cachedBodyRenderers.Clear();
             _cachedClothTargetSet.Clear();
             _linkedClothBones.Clear();
-            BodyClothingClassification classification = BodyStudioClothingDetector.Detect(_avatarRoot, activeCloth, false);
+            BodyClothingClassification classification = BodyStudioClothingDetector.Detect(_avatarRoot, activeCloth);
             var links = new BodyStudioVrcFuryLinks(_avatarRoot, BodyStudioBoneResolver.Resolve(_avatarRoot));
             for (int i = 0; i < classification.ClothingTargets.Count; i++)
             {

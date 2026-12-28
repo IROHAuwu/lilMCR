@@ -804,14 +804,14 @@ namespace lilMCR.BodyStudio
                 lastAvatarRendererCount = CountRenderers(avatar, out lastActiveRendererHash);
                 cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
                 cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
-                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
+                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null);
                 cachedHeavyAvatarId = avatarId;
                 cachedHeavyTopoRev = curTopoRev;
                 cachedHeavyStudioId = lastStudioInstanceId;
             }
             else if (cachedClothing == null)
             {
-                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
+                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null);
             }
             UpdatePreviewBinding();
             SyncUnsavedState();

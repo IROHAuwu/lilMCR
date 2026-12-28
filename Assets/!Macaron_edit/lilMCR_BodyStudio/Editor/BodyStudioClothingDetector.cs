@@ -84,12 +84,12 @@ namespace lilMCR.BodyStudio
         private static Type s_cachedSheerItemType;
         private static FieldInfo s_cachedSheerItemRendererField;
 
-        public static BodyClothingClassification Detect(GameObject avatarRoot, MacaronBodyStudio studio, bool estimateClearance = true)
+        public static BodyClothingClassification Detect(GameObject avatarRoot, MacaronBodyStudio studio)
         {
-            return Detect(avatarRoot, studio != null ? studio.cloth : null, estimateClearance);
+            return Detect(avatarRoot, studio != null ? studio.cloth : null);
         }
 
-        public static BodyClothingClassification Detect(GameObject avatarRoot, BodyClothSettings clothSettings, bool estimateClearance = true)
+        public static BodyClothingClassification Detect(GameObject avatarRoot, BodyClothSettings clothSettings)
         {
             var result = new BodyClothingClassification();
             if (avatarRoot == null) return result;
@@ -151,12 +151,6 @@ namespace lilMCR.BodyStudio
                 SelectAutoBodyRenderers(avatarRoot, validCandidates, mergeArmatureTransforms, unifiedVisemeBody, bodySet, result.BodyRenderers);
             }
 
-            // Build rest-pose BVH on body reference meshes only when clearance estimation is requested.
-            bool respectShapes = clothSettings == null || clothSettings.respectActiveBlendShapes;
-            BodySurfaceBvh bodyBvh = estimateClearance && result.BodyRenderers.Count > 0
-                ? BodySurfaceBvh.BuildFromRenderers(result.BodyRenderers, respectShapes)
-                : null;
-
             // 2. Classify remaining valid renderers as clothing targets (preserving user-exclusion flag).
             for (int i = 0; i < validCandidates.Count; i++)
             {
@@ -168,9 +162,6 @@ namespace lilMCR.BodyStudio
 
                 Mesh mesh = GetSharedMesh(r);
                 bool directParented = IsDirectBoneParented(r);
-                float meanClearance = bodyBvh != null
-                    ? EstimateMeanPositiveClearance(r, bodyBvh, respectShapes)
-                    : 0f;
 
                 string reason = directParented
                     ? "DirectBoneParented"
@@ -180,7 +171,6 @@ namespace lilMCR.BodyStudio
                 {
                     Renderer = r,
                     VertexCount = mesh != null ? mesh.vertexCount : 0,
-                    MeanOriginalClearance = meanClearance,
                     IsExcludedByUser = userExcluded,
                     IsDirectBoneParented = directParented,
                     Reason = reason,
@@ -694,32 +684,6 @@ namespace lilMCR.BodyStudio
                 if (cur == avatarRoot) break;
             }
             return false;
-        }
-
-        private static float EstimateMeanPositiveClearance(Renderer r, BodySurfaceBvh bodyBvh, bool respectShapes)
-        {
-            Mesh mesh = GetSharedMesh(r);
-            if (mesh == null || mesh.vertexCount == 0) return 0f;
-
-            Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(r, mesh, respectShapes, null, out _);
-            int n = worldPos.Length;
-            int step = n > 1200 ? Math.Max(1, n / 1200) : 1;
-
-            double sumPos = 0.0;
-            int countPos = 0;
-            int[] stack = new int[64];
-
-            for (int i = 0; i < n; i += step)
-            {
-                bodyBvh.QueryClosest(worldPos[i], out float signedDist, out _, out _, stack);
-                if (signedDist > 0f)
-                {
-                    sumPos += signedDist;
-                    countPos++;
-                }
-            }
-
-            return countPos > 0 ? (float)(sumPos / countPos) : 0f;
         }
     }
 
@@ -1989,16 +1953,6 @@ namespace lilMCR.BodyStudio
                 IsLeaf = false
             };
             return nodeIdx;
-        }
-
-        public bool QueryClosest(
-            Vector3 p,
-            out float signedDist,
-            out Vector3 outwardNormal,
-            out Vector3 closestPoint,
-            int[] stackScratch)
-        {
-            return QueryClosest(p, float.MaxValue, out signedDist, out outwardNormal, out closestPoint, stackScratch);
         }
 
         public bool QueryClosest(

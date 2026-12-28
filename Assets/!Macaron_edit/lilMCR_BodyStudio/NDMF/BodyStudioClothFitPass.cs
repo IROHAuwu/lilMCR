@@ -49,7 +49,7 @@ namespace lilMCR.BodyStudio
                 return results;
 
             BodyClothingClassification classification = BodyStudioClothingDetector.Detect(
-                ctx.AvatarRootObject, studio, estimateClearance: false);
+                ctx.AvatarRootObject, studio);
             if (classification.BodyRenderers.Count == 0 || classification.ClothingTargets.Count == 0)
                 return results;
 

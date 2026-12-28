@@ -822,7 +822,6 @@ namespace lilMCR.BodyStudio
     {
         public Renderer Renderer;
         public int VertexCount;
-        public float MeanOriginalClearance;
         public bool IsExcludedByUser;
         public bool IsDirectBoneParented;
         public string Reason;

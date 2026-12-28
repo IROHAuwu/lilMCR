@@ -742,7 +742,7 @@ namespace lilMCR.BodyStudio
 
             // Detect ONLY BodyRenderers; strictly exclude clothing, hair, and accessory renderers.
             BodyClothingClassification cls = BodyStudioClothingDetector.Detect(
-                avatarRoot, clothSettings, estimateClearance: false);
+                avatarRoot, clothSettings);
             if (cls.BodyRenderers == null || cls.BodyRenderers.Count == 0)
                 return null;
 

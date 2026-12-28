@@ -3373,7 +3373,7 @@ namespace lilMCR.BodyStudio
             float shoulderSpan,
             ref BodyBaselineProfile profile)
         {
-            BodyClothingClassification cls = BodyStudioClothingDetector.Detect(avatarRoot, (BodyClothSettings)null, false);
+            BodyClothingClassification cls = BodyStudioClothingDetector.Detect(avatarRoot, (BodyClothSettings)null);
             List<Renderer> bodyRenderers = cls.BodyRenderers;
             if (bodyRenderers == null || bodyRenderers.Count == 0)
             {

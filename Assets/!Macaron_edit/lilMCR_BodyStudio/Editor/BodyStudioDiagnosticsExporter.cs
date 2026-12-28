@@ -589,7 +589,7 @@ namespace lilMCR.BodyStudio
             // Stage 2 timing & ClothFit PCG telemetry
             var sw2 = Stopwatch.StartNew();
             BodyClothingClassification classification = BodyStudioClothingDetector.Detect(
-                avatarRoot, effectiveDraft.cloth, estimateClearance: false);
+                avatarRoot, effectiveDraft.cloth);
 
             PopulateRendererDiagnostics(report, avatarRoot, classification, anonymizer);
 

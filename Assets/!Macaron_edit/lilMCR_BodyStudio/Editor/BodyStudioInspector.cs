@@ -106,7 +106,7 @@ namespace lilMCR.BodyStudio
             {
                 if (studio.cloth != null && studio.cloth.enabled)
                 {
-                    BodyClothingClassification cls = BodyStudioClothingDetector.Detect(avatarRoot, studio, estimateClearance: false);
+                    BodyClothingClassification cls = BodyStudioClothingDetector.Detect(avatarRoot, studio);
                     if (cls != null && cls.ClothingTargets != null)
                     {
                         for (int i = 0; i < cls.ClothingTargets.Count; i++)

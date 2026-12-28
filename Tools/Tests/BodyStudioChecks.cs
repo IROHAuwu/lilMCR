@@ -514,7 +514,7 @@ public static class BodyStudioChecks
         try
         {
             BoneOf("Bodysuit").GetComponent<Renderer>().sharedMaterial = suit;
-            var found = BodyStudioClothingDetector.Detect(root, studio.cloth, false);
+            var found = BodyStudioClothingDetector.Detect(root, studio.cloth);
             string cloth = string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name).OrderBy(n => n, StringComparer.Ordinal));
             string bodies = string.Join(",", found.BodyRenderers.Select(r => r.name));
             Require(cloth == "Bodysuit,Corset,Tops_Brown" && bodies == "Body", $"clothes [{cloth}] body [{bodies}]");
@@ -570,7 +570,7 @@ public static class BodyStudioChecks
         void Check(string when)
         {
             BodyStudioBoneResolver.InvalidateCache(root);
-            var found = BodyStudioClothingDetector.Detect(root, cloth, false);
+            var found = BodyStudioClothingDetector.Detect(root, cloth);
             string clothes = string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name).OrderBy(n => n, StringComparer.Ordinal));
             Require(clothes == "Coat_Mesh,Hood_Up,Muffler,Snood" && found.BodyRenderers.Single() == body, $"{when}: clothes [{clothes}]");
         }
@@ -1321,7 +1321,7 @@ public static class BodyStudioChecks
         foreach (bool picked in new[] { false, true })
         {
             if (picked) cloth.bodyReferenceRenderers.Add(body);
-            var found = BodyStudioClothingDetector.Detect(root, cloth, false);
+            var found = BodyStudioClothingDetector.Detect(root, cloth);
             Require(found.BodyRenderers.Count == 1 && found.BodyRenderers[0] == used && found.ClothingTargets.Count == 0,
                 $"picked={picked}: body [{string.Join(",", found.BodyRenderers.Select(r => r.name))}] clothes [{string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name))}]");
         }
