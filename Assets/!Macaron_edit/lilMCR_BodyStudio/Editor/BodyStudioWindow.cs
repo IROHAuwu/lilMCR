@@ -850,12 +850,11 @@ namespace lilMCR.BodyStudio
 
             BodyMainParams defMain = BodyMainParams.Default();
             BodyFineParams defFine = BodyFineParams.Default();
-            BodyProtectionSettings defProt = BodyProtectionSettings.Default();
             int avatarId = avatar.GetInstanceID();
             int topoRev = BodyStudioPreviewState.TopologyRevision;
             if (cachedBaseMetricsAvatarId != avatarId || cachedBaseMetricsTopoRev != topoRev)
             {
-                cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine, in defProt);
+                cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine);
                 cachedBaseMetricsAvatarId = avatarId;
                 cachedBaseMetricsTopoRev = topoRev;
             }
@@ -868,8 +867,7 @@ namespace lilMCR.BodyStudio
 
             if (workingDraft != null)
             {
-                BodyProtectionSettings p = workingDraft.protection ?? defProt;
-                cachedMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in workingDraft.main, in workingDraft.fine, in p);
+                cachedMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in workingDraft.main, in workingDraft.fine);
                 if (evalCirc)
                 {
                     cachedCircumferences = BodyStudioCircumference.Measure(avatar, cachedBoneMap, workingDraft);

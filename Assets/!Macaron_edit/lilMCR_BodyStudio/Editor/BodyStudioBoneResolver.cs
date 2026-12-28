@@ -3258,8 +3258,7 @@ namespace lilMCR.BodyStudio
             GameObject avatarRoot,
             BodyBoneMap map,
             in BodyMainParams main,
-            in BodyFineParams fine,
-            in BodyProtectionSettings protection)
+            in BodyFineParams fine)
         {
             var metrics = new BodyEstimatedMetrics { IsValid = false };
             if (avatarRoot == null) return metrics;
@@ -3346,7 +3345,7 @@ namespace lilMCR.BodyStudio
                 out float footYPre,
                 out _);
 
-            BodyEstimatedMetrics baseMetrics = EstimateMetrics(avatarRoot, map, in defMain, in defFine, in noFloor);
+            BodyEstimatedMetrics baseMetrics = EstimateMetrics(avatarRoot, map, in defMain, in defFine);
             if (!baseMetrics.IsValid || baseMetrics.OriginalHeightMeters < 0.25f)
                 return profile;
 
@@ -3533,7 +3532,6 @@ namespace lilMCR.BodyStudio
 
             BodyMainParams m = template.main;
             BodyFineParams f = template.fine;
-            BodyProtectionSettings defProt = BodyProtectionSettings.Default();
 
             // 1. Limb & torso ratios relative to avatar's own baseline leg ratio
             float legMult;
@@ -3609,7 +3607,7 @@ namespace lilMCR.BodyStudio
             {
                 float mid = iter == 0 ? bestHead : 0.5f * (lo + hi);
                 m.headSize = mid;
-                BodyEstimatedMetrics test = EstimateMetrics(avatarRoot, map, in m, in f, in defProt);
+                BodyEstimatedMetrics test = EstimateMetrics(avatarRoot, map, in m, in f);
                 if (!test.IsValid) break;
 
                 float err = Mathf.Abs(test.DeformedHeadRatio - targetHeadR);
@@ -3631,7 +3629,7 @@ namespace lilMCR.BodyStudio
             // 5. Solve overallHeight from target real-world meters if specified (archetype presets)
             if (t.targetHeightMeters > 0.30f)
             {
-                BodyEstimatedMetrics preH = EstimateMetrics(avatarRoot, map, in m, in f, in defProt);
+                BodyEstimatedMetrics preH = EstimateMetrics(avatarRoot, map, in m, in f);
                 if (preH.IsValid && preH.DeformedHeightMeters > 0.20f)
                 {
                     m.overallHeight = Mathf.Clamp(t.targetHeightMeters / preH.DeformedHeightMeters, 0.55f, 1.65f);
