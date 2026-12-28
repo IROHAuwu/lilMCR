@@ -1528,6 +1528,12 @@ namespace liltoon_MCR.ColorChanger
             readonly bool[] lockedAuto;
             readonly List<float> coloredAreas = new List<float>(), anyAreas = new List<float>();
             readonly int bigOnes;
+            readonly float colored;
+            readonly Pair[] pairs;
+
+            // What Cost needs of families i < j that no assignment changes.
+            struct Pair { public float weight, gap, w, dSrc, sep; }
+
             Vector3?[] manualColor;
 
             public CCPlan(List<CCFamily> families, float[,] adjacency, Vector3[] palette, CCOutfitSettings o)
@@ -1553,6 +1559,23 @@ namespace liltoon_MCR.ColorChanger
                 }
                 coloredAreas.Sort((x, y) => y.CompareTo(x));
                 anyAreas.Sort((x, y) => y.CompareTo(x));
+                // Colored area counts by how colorful it is: faint tints barely carry a palette color.
+                for(int i = 0; i < n; i++)
+                    if(!lockedAuto[i] && !fams[i].neutral) colored += area[i] * Mathf.Clamp01(CCMath.ToLch(fams[i].lab).y / 0.08f);
+                pairs = new Pair[n * (n - 1) / 2];
+                for(int i = 0, k = 0; i < n; i++)
+                    for(int j = i + 1; j < n; j++, k++)
+                    {
+                        float pair = Mathf.Sqrt(area[i] * area[j]);
+                        pairs[k] = new Pair
+                        {
+                            weight = pair,
+                            gap = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.015f, 0.06f, ChromaGap(fams[i].lab, fams[j].lab))),
+                            w = pair * (adj[i, j] + adj[j, i]),
+                            dSrc = fams[i].lab.x - fams[j].lab.x,
+                            sep = Mathf.Min((fams[i].lab - fams[j].lab).magnitude, 0.10f),
+                        };
+                    }
             }
 
             public void SetManualColors(Vector3?[] colors) { manualColor = colors; }
@@ -1633,10 +1656,6 @@ namespace liltoon_MCR.ColorChanger
                 float e = 0f;
                 var share = new float[Slots];
                 float u = Mathf.Clamp01(o.neutralUse);
-                // Colored area counts by how colorful it is: faint tints barely carry a palette color.
-                float colored = 0f;
-                for(int i = 0; i < n; i++)
-                    if(!lockedAuto[i] && !fams[i].neutral) colored += area[i] * Mathf.Clamp01(CCMath.ToLch(fams[i].lab).y / 0.08f);
                 for(int i = 0; i < n; i++)
                 {
                     float ai = area[i];
@@ -1648,24 +1667,23 @@ namespace liltoon_MCR.ColorChanger
                     }
                     else if(a[i] == StayNeutral) e += 0.8f * ai * u;
                 }
-                for(int i = 0; i < n; i++)
-                    for(int j = i + 1; j < n; j++)
+                for(int i = 0, k = 0; i < n; i++)
+                    for(int j = i + 1; j < n; j++, k++)
                     {
-                        float pair = Mathf.Sqrt(area[i] * area[j]);
+                        float pair = pairs[k].weight;
                         // Distinct colors sharing one slot lose the outfit's color structure.
                         if(a[i] == a[j] && a[i] < Slots)
-                            e += 1.5f * pair * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.015f, 0.06f, ChromaGap(fams[i].lab, fams[j].lab)));
+                            e += 1.5f * pair * pairs[k].gap;
                         // Adjacent colors keep their light / dark relation.
-                        float w = pair * (adj[i, j] + adj[j, i]);
+                        float w = pairs[k].w;
                         if(w > 0f)
                         {
-                            float dSrc = fams[i].lab.x - fams[j].lab.x, dRes = res[i].x - res[j].x;
+                            float dSrc = pairs[k].dSrc, dRes = res[i].x - res[j].x;
                             e += 0.5f * w * (dSrc - dRes) * (dSrc - dRes);
                             if(Mathf.Abs(dSrc) > 0.06f && dSrc * dRes < 0f) e += 0.1f * w;
                         }
                         // Colors that could be told apart still can.
-                        float sep = Mathf.Min((fams[i].lab - fams[j].lab).magnitude, 0.10f);
-                        e += 2f * pair * Mathf.Max(0f, sep - (res[i] - res[j]).magnitude);
+                        e += 2f * pair * Mathf.Max(0f, pairs[k].sep - (res[i] - res[j]).magnitude);
                     }
                 // Palette structure: Base should carry the largest area and Pair the second largest. A neutral
                 // counts for this only when the colored parts alone are too small to carry the base.
