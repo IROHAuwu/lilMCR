@@ -41,8 +41,8 @@ namespace lilMCR.BodyStudio
         private static double s_topoCheckDeadline;
         private static bool s_timerPumpRegistered;
         private static bool s_lastPosePreviewActive;
-        private static bool s_hairSyncResolved;
-        private static System.Reflection.MethodInfo s_hairNotifyMethod;
+        /// <summary>Avatars whose filters NDMF makes again because the later ones showed old copies.</summary>
+        internal static readonly HashSet<GameObject> s_makingCopies = new HashSet<GameObject>();
         private static readonly HashSet<BodyStudioPreviewNode> s_activeNodes = new HashSet<BodyStudioPreviewNode>();
         private static readonly Dictionary<int, int> s_avatarTopoHashes = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> s_avatarBindingRevs = new Dictionary<int, int>();
@@ -194,6 +194,8 @@ namespace lilMCR.BodyStudio
                     {
                         BodyStudioPreviewNode node = s_pumpSnapshot[i];
                         if (node == null || node.IsDisposed) continue;
+                        // First, while the proxies still have the meshes of the last frame.
+                        if (node.UpdateStaleCopies(now)) anyPending = true;
                         double nextAt = node.NextPendingTimerAt;
                         if (nextAt <= 0) continue;
                         if (now >= nextAt)
@@ -409,25 +411,6 @@ namespace lilMCR.BodyStudio
             return (BodyStudioPreviewState.LivePreviewEnabled ? "1|" : "0|")
                 + BodyStudioPreviewState.TopologyRevision + "|"
                 + draftId;
-        }
-
-        internal static void NotifyDownstreamPreviewChanged()
-        {
-            if (!s_hairSyncResolved)
-            {
-                s_hairSyncResolved = true;
-                Type t = Type.GetType("Macaron.Hair.HairSourceWatch, lilMCR.SheerHair.NDMF");
-                if (t != null)
-                {
-                    s_hairNotifyMethod = t.GetMethod(
-                        "NotifyUpstreamPreviewChanged",
-                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
-                }
-            }
-            if (s_hairNotifyMethod != null)
-            {
-                try { s_hairNotifyMethod.Invoke(null, null); } catch { }
-            }
         }
 
         private static void OnPreviewStateChanged()
@@ -649,7 +632,9 @@ namespace lilMCR.BodyStudio
 
             RecordInitialTopologyBaseline(avatarRoot);
             var node = new BodyStudioPreviewNode(avatarRoot, pairs, baseMeshes);
-            node.RequestFastInitialPass();
+            // A second step would leave the later filters with a copy of the first one, and NDMF would start again.
+            if (!s_makingCopies.Contains(avatarRoot)) node.RequestFastInitialPass();
+            node.HandOver(context);
             return Task.FromResult<IRenderFilterNode>(node);
         }
 
@@ -954,7 +939,7 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private const double PoseSettleSeconds = 0.15;
+        private const double CopySettleSeconds = 0.15;
 
         private const double ClothBsDebounceSeconds = 0.15;
         private const double InitialRefineDelaySeconds = 0.15;
@@ -1013,7 +998,13 @@ namespace lilMCR.BodyStudio
         private int _poseRevision;
         private int _objectRevision;
         private Component[] _scaleAdjusters = Array.Empty<Component>();
-        private double _pendingDownstreamAt;
+        private readonly PublishedValue<int> _copyRequest = new PublishedValue<int>(0, "lilMCR Body Studio copies");
+        // The meshes changed after the later filters copied them.
+        private bool _copiesStale;
+        private bool _copySeen;
+        private double _copyCheckAt;
+        // NDMF makes the later filters right after the next frame group.
+        private bool _handingOver;
         private int _cachedFloorKey;
         private Component[] _floorMarkers;
         private int _floorTopology = -1;
@@ -1037,7 +1028,6 @@ namespace lilMCR.BodyStudio
             {
                 double next = _pendingRefinementAt;
                 if (_pendingClothBsAt > 0 && (next <= 0 || _pendingClothBsAt < next)) next = _pendingClothBsAt;
-                if (_pendingDownstreamAt > 0 && (next <= 0 || _pendingDownstreamAt < next)) next = _pendingDownstreamAt;
                 return next;
             }
         }
@@ -1045,6 +1035,13 @@ namespace lilMCR.BodyStudio
         internal void RequestFastInitialPass()
         {
             _fastInitialPass = true;
+        }
+
+        internal void HandOver(ComputeContext context)
+        {
+            context?.Observe(_copyRequest);
+            BodyStudioPreviewFilter.s_makingCopies.Remove(_avatarRoot);
+            _handingOver = true;
         }
 
         internal void InvalidateAppliedHashes()
@@ -1235,10 +1232,21 @@ namespace lilMCR.BodyStudio
             _cachedMatricesValid = false;
             _pairs = nextPairs;
             RebuildPairIndex();
+            HandOver(context);
             return Task.FromResult<IRenderFilterNode>(this);
         }
 
         public void OnFrame(Renderer original, Renderer proxy)
+        {
+            if (_copiesStale && _copyCheckAt <= 0)
+            {
+                _copyCheckAt = EditorApplication.timeSinceStartup + CopySettleSeconds;
+                BodyStudioPreviewFilter.EnsureTimerPump();
+            }
+            ShowOutput(original, proxy);
+        }
+
+        private void ShowOutput(Renderer original, Renderer proxy)
         {
             if (original == null || proxy == null) return;
             if (_origToPairIdx.TryGetValue(original, out int pIdx) && _pairs[pIdx].proxy != proxy)
@@ -1295,6 +1303,18 @@ namespace lilMCR.BodyStudio
         }
 
         public void OnFrameGroup()
+        {
+            // Outside a camera frame the proxies still have the meshes of the last one; what follows replaces them.
+            if (_copiesStale && !_copySeen && !_disposed) _copySeen = ShowsCopy();
+            UpdateMeshes();
+            if (_handingOver)
+            {
+                _handingOver = false;
+                ForgetStaleCopies();
+            }
+        }
+
+        private void UpdateMeshes()
         {
             if (_disposed || _avatarRoot == null || _pairs == null || _pairs.Count == 0 || _baseProxyMeshes == null) return;
 
@@ -1384,7 +1404,6 @@ namespace lilMCR.BodyStudio
                 _lastAppliedClothBsHash = 0;
                 _pendingClothBsAt = 0;
                 _pendingRefinementAt = 0;
-                _pendingDownstreamAt = 0;
 
                 for (int i = 0; i < _pairs.Count; i++)
                 {
@@ -1402,7 +1421,7 @@ namespace lilMCR.BodyStudio
                         }
                     }
                 }
-                if (anyRestored) MacaronCore.NotifyPreviewGeometryChanged();
+                if (anyRestored) NotifyMeshesChanged();
 
                 for (int i = 0; i < oldMeshes.Count; i++)
                 {
@@ -1412,13 +1431,6 @@ namespace lilMCR.BodyStudio
                         BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(oldMeshes[i]);
                         Object.DestroyImmediate(oldMeshes[i]);
                     }
-                }
-                if (hadCustomMeshes
-                    && draft == null
-                    && !BodyStudioPreviewState.IsInteractiveDrag
-                    && !BodyStudioPreviewState.IsPosePreviewActive)
-                {
-                    BodyStudioPreviewFilter.NotifyDownstreamPreviewChanged();
                 }
                 if (defaultRefineDue) SceneView.RepaintAll();
                 return;
@@ -1488,8 +1500,6 @@ namespace lilMCR.BodyStudio
                 {
                     // While a bone is being dragged, follow it with the skeleton only and do the slow part once it stops.
                     if (needClothEval) isFastPass = true;
-                    _pendingDownstreamAt = now + PoseSettleSeconds;
-                    BodyStudioPreviewFilter.EnsureTimerPump();
                 }
             }
 
@@ -1651,14 +1661,12 @@ namespace lilMCR.BodyStudio
                     poseChanged = true;
                 }
                 SyncAllProxiesHeatmapState(heatmapOn, isFastPass, hasBodyRefs);
-                if (poseChanged) MacaronCore.NotifyPreviewGeometryChanged();
-                NotifyDownstreamAfterPose(now);
+                if (poseChanged) NotifyMeshesChanged();
                 return;
             }
 
             var stagedUpdates = new List<(Renderer orig, Renderer proxy, Mesh mesh, OutputKey hash, bool hasHeatmapUv)>(needUpdate.Count);
             var stagedCreated = new List<Mesh>(needUpdate.Count);
-            bool anyNonClothUpdated = false;
             Dictionary<Transform, Matrix4x4> preWorld = _cachedPreWorld;
             Dictionary<Transform, Matrix4x4> postWorld = _cachedPostWorld;
             BodyStudioPreviewGPU gpu = null;
@@ -1715,7 +1723,6 @@ namespace lilMCR.BodyStudio
                             reuseMesh, proxy, baseMesh, preWorld, postWorld, weightSrc))
                     {
                         stagedUpdates.Add((orig, proxy, reuseMesh, item.desiredHash, false));
-                        if (!item.isClothTarget) anyNonClothUpdated = true;
                         continue;
                     }
                     else
@@ -1728,7 +1735,6 @@ namespace lilMCR.BodyStudio
                     {
                         stagedUpdates.Add((orig, proxy, previewMesh, item.desiredHash, wroteHeatmapUv));
                         if (previewMesh != reuseMesh) stagedCreated.Add(previewMesh);
-                        if (!item.isClothTarget) anyNonClothUpdated = true;
                     }
                 }
             }
@@ -1795,11 +1801,11 @@ namespace lilMCR.BodyStudio
 
             for (int i = 0; i < stagedUpdates.Count; i++)
             {
-                OnFrame(stagedUpdates[i].orig, stagedUpdates[i].proxy);
+                ShowOutput(stagedUpdates[i].orig, stagedUpdates[i].proxy);
             }
             if (stagedUpdates.Count > 0 || poseChanged)
             {
-                MacaronCore.NotifyPreviewGeometryChanged();
+                NotifyMeshesChanged();
             }
 
             for (int i = 0; i < replacedMeshes.Count; i++)
@@ -1815,19 +1821,6 @@ namespace lilMCR.BodyStudio
 
             _lastSkeletonHash = skeletonHash;
             _lastClothConfigHash = clothConfigHash;
-
-            if (_pendingDownstreamAt > 0)
-            {
-                NotifyDownstreamAfterPose(now);
-            }
-            else if (anyNonClothUpdated
-                && draft == null
-                && !isFastPass
-                && !BodyStudioPreviewState.IsInteractiveDrag
-                && !BodyStudioPreviewState.IsPosePreviewActive)
-            {
-                BodyStudioPreviewFilter.NotifyDownstreamPreviewChanged();
-            }
 
             if (refineDue || committedClothBs)
             {
@@ -1908,12 +1901,59 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private void NotifyDownstreamAfterPose(double now)
+        private void NotifyMeshesChanged()
         {
-            if (_pendingDownstreamAt <= 0 || now < _pendingDownstreamAt) return;
-            _pendingDownstreamAt = 0;
-            if (!BodyStudioPreviewState.IsInteractiveDrag && !BodyStudioPreviewState.IsPosePreviewActive)
-                BodyStudioPreviewFilter.NotifyDownstreamPreviewChanged();
+            MacaronCore.NotifyPreviewGeometryChanged();
+            _copiesStale = true;
+            _copyCheckAt = 0;
+        }
+
+        /// <summary>
+        /// Filters that run after this one (Avatar Optimizer's Remove Mesh, Sheer Hair) show a copy of the mesh they were given and do
+        /// not see it change. Once the meshes rest, NDMF makes those filters again, if there are any. True while that still has to happen.
+        /// </summary>
+        internal bool UpdateStaleCopies(double now)
+        {
+            if (_copyCheckAt <= 0) return false;
+            if (now < _copyCheckAt) return true;
+            if (BodyStudioPreviewState.IsInteractiveDrag)
+            {
+                _copyCheckAt = now + CopySettleSeconds;
+                return true;
+            }
+            bool copied = _copySeen || ShowsCopy();
+            ForgetStaleCopies();
+            if (copied)
+            {
+                BodyStudioPreviewFilter.s_makingCopies.Add(_avatarRoot);
+                _copyRequest.Value++;
+            }
+            return false;
+        }
+
+        private void ForgetStaleCopies()
+        {
+            _copiesStale = false;
+            _copySeen = false;
+            _copyCheckAt = 0;
+        }
+
+        /// <summary>True when a later filter gave a proxy another mesh in the last frame.</summary>
+        private bool ShowsCopy()
+        {
+            for (int i = 0; i < _pairs.Count; i++)
+            {
+                Renderer orig = _pairs[i].original;
+                Renderer proxy = _pairs[i].proxy;
+                if (orig == null || proxy == null || !orig.enabled || !orig.gameObject.activeInHierarchy) continue;
+                Mesh shown = BodyStudioClothingDetector.GetSharedMesh(proxy);
+                if (shown == null || shown == BodyStudioClothingDetector.GetSharedMesh(orig)) continue;
+                if (_outputs.TryGetValue(orig, out Mesh own) && shown == own) continue;
+                if (_poseStaticOutputs.TryGetValue(orig, out Mesh posed) && shown == posed) continue;
+                if (_baseProxyMeshes.TryGetValue(orig, out Mesh given) && shown == given) continue;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>Collects foot renderers, Scale Adjusters and the transforms whose pose the deformation depends on.
@@ -2707,7 +2747,7 @@ namespace lilMCR.BodyStudio
             _disposed = true;
             _pendingRefinementAt = 0;
             _pendingClothBsAt = 0;
-            _pendingDownstreamAt = 0;
+            ForgetStaleCopies();
             BodyStudioPreviewFilter.UnregisterActiveNode(this);
             ReleaseHeatmapState();
             ClearNodeRendererHeatmapStats();

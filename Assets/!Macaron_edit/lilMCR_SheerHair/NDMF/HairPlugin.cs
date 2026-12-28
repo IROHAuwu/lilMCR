@@ -219,12 +219,6 @@ namespace Macaron.Hair
             signatures[r] = Signature(r);
         }
 
-        public static void NotifyUpstreamPreviewChanged()
-        {
-            signatures.Clear();
-            Version.Value = Version.Value + 1;
-        }
-
         static readonly List<Material> matScratch = new List<Material>(8);
         static double nextPollTime;
 

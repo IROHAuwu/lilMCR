@@ -754,6 +754,58 @@ public static class BodyStudioChecks
         }
     }
 
+    // Avatar Optimizer's Remove Mesh and Sheer Hair show a copy of the preview mesh: NDMF has to make them again when it changed.
+    static void PreviewCopiesFollow()
+    {
+        var nodeType = Find("lilMCR.BodyStudio.BodyStudioPreviewNode");
+        foreach (bool copies in new[] { true, false })
+        {
+            Avatar(); studio.cloth.enabled = false; studio.main.overallHeight = 1.1f;
+            var shadow = new GameObject("PreviewShadow"); Mesh copy = null; object node = null;
+            try
+            {
+                var proxy = shadow.AddComponent<SkinnedMeshRenderer>();
+                proxy.sharedMesh = body.sharedMesh; proxy.bones = body.bones;
+                node = System.Activator.CreateInstance(nodeType, root, new List<(Renderer, Renderer)> { (body, proxy) }, new Dictionary<Renderer, Mesh> { { body, body.sharedMesh } });
+                var context = new nadena.dev.ndmf.preview.ComputeContext("BodyStudioChecks");
+                double later = EditorApplication.timeSinceStartup + 10;
+                // One camera frame: NDMF resets the proxy, runs this filter and then the ones behind it.
+                void Frame()
+                {
+                    proxy.sharedMesh = body.sharedMesh;
+                    Call(node, nodeType, "OnFrameGroup"); Call(node, nodeType, "OnFrame", body, proxy);
+                    if (!copies) return;
+                    if (copy == null) copy = Object.Instantiate(proxy.sharedMesh);
+                    proxy.sharedMesh = copy;
+                }
+                bool Asks() { Call(node, nodeType, "UpdateStaleCopies", later += 1); return context.IsInvalidated; }
+
+                Call(node, nodeType, "HandOver", context);
+                Frame(); Frame();
+                Require(!Asks(), "asks for new copies although they are up to date");
+                studio.protection.floorOffsetY = .1f; Frame();
+                BodyStudioPreviewState.SetInteractiveDrag(true, false);
+                Require(!Asks(), "asks while the slider is dragged");
+                BodyStudioPreviewState.SetInteractiveDrag(false, false);
+                Require(Asks() == copies, copies ? "the copy keeps the old floor" : "asks without a filter that copies");
+
+                context = new nadena.dev.ndmf.preview.ComputeContext("BodyStudioChecks");
+                Call(node, nodeType, "HandOver", context); Object.DestroyImmediate(copy);
+                Frame(); Frame();
+                Require(!Asks(), "asks again after the copies were made");
+                studio.main.overallHeight = 1.2f; Frame();
+                // A slider event between two frames puts the own mesh back on the proxy.
+                Call(node, nodeType, "OnFrameGroup"); if (copies) proxy.sharedMesh = body.sharedMesh;
+                Require(Asks() == copies, copies ? "the copy keeps the old height" : "asks without a filter that copies");
+            }
+            finally
+            {
+                BodyStudioPreviewState.SetInteractiveDrag(false, false);
+                ((IDisposable)node)?.Dispose(); Object.DestroyImmediate(shadow); Object.DestroyImmediate(copy); Object.DestroyImmediate(root);
+            }
+        }
+    }
+
     static void PreviewScaleAdjuster()
     {
         Avatar(); body.gameObject.SetActive(false);
@@ -1631,7 +1683,7 @@ public static class BodyStudioChecks
         Require(left < 1e-5f, $"the trousers with an old link are fitted {left * 1000:F1} mm before they are moved");
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster, PreviewPlacesExtras,
+    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewCopiesFollow, PreviewScaleAdjuster, PreviewPlacesExtras,
         SwitchedOutfitLikeUnswitched, ScaleAdjustersOfSeveralOutfits, ToggleStatesLikeStaticBuilds, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
