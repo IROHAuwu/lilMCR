@@ -79,7 +79,6 @@ namespace lilMCR.BodyStudio
         public static bool HasBuiltInIdle => EnsureClipsLoaded() && s_idleClip != null;
         public static bool HasBuiltInCrouch => EnsureClipsLoaded() && s_crouchClip != null;
         public static bool HasBuiltInProne => EnsureClipsLoaded() && s_proneClip != null;
-        public static bool HasAnyBuiltInClips => HasBuiltInIdle || HasBuiltInCrouch || HasBuiltInProne;
 
         static BodyStudioPosePreview()
         {

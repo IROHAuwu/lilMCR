@@ -146,7 +146,6 @@ namespace lilMCR.BodyStudio
         public IReadOnlyList<RegionMarker> SideMarkers => _sideMarkers;
         public float BaselineTopV(bool isFront) => isFront ? _frontBaselineTopV : _sideBaselineTopV;
         public float BaselineBottomV(bool isFront) => isFront ? _frontBaselineBottomV : _sideBaselineBottomV;
-        public bool HasValidPreview => (_frontRenderedValid || _sideRenderedValid) && _renderers.Count > 0;
 
         public BodyStudioAvatarPreview2D()
         {

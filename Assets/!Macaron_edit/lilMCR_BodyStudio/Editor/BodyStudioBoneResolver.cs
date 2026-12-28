@@ -3254,16 +3254,6 @@ namespace lilMCR.BodyStudio
             return minY;
         }
 
-        public static BodyEstimatedMetrics EstimateMetrics(GameObject avatarRoot, BodyBoneMap map, MacaronBodyStudio studio)
-        {
-            BodyMainParams main = studio != null ? studio.main : BodyMainParams.Default();
-            BodyFineParams fine = studio != null ? studio.fine : BodyFineParams.Default();
-            BodyProtectionSettings prot = studio != null && studio.protection != null
-                ? studio.protection
-                : BodyProtectionSettings.Default();
-            return EstimateMetrics(avatarRoot, map, in main, in fine, in prot);
-        }
-
         public static BodyEstimatedMetrics EstimateMetrics(
             GameObject avatarRoot,
             BodyBoneMap map,
@@ -3657,17 +3647,6 @@ namespace lilMCR.BodyStudio
             solved.main = m;
             solved.fine = f;
             return solved;
-        }
-
-        /// <summary>
-        /// Backwards-compatible wrapper that delegates to SolveAdaptivePreset.
-        /// </summary>
-        public static BodyStudioPresetData SolveAdaptiveHeadRatioPreset(
-            GameObject avatarRoot,
-            BodyBoneMap map,
-            BodyStudioPresetData template)
-        {
-            return SolveAdaptivePreset(avatarRoot, map, template);
         }
 
         private static bool ContainsAnyToken(string rawName, string[] tokens)

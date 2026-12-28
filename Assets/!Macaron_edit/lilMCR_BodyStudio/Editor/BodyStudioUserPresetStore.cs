@@ -37,11 +37,6 @@ namespace lilMCR.BodyStudio
             InvalidateCache();
         }
 
-        public static string GetStorageAssetFolder()
-        {
-            return DefaultAssetFolder;
-        }
-
         public static string GetStorageDirectory()
         {
             if (!string.IsNullOrWhiteSpace(s_overrideDirectory))
