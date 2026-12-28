@@ -39,8 +39,6 @@ namespace liltoon_MCR.Indent
 
         public const float HandRadius = 0.014f;
         public const float HandHeight = 0.056f;
-        public const float DefaultCustomRadius = 0.02f;
-        public const float DefaultCustomHeight = 0.05f;
 
         public const uint TagBitFinger = 1u << 0;
         public const uint TagBitHand = 1u << 1;
@@ -1308,28 +1306,6 @@ namespace liltoon_MCR.Indent
             return mask;
         }
 
-        public static List<string> BuildTagNames(PreviewShapeMode mode, PreviewSenderIdentity identity)
-        {
-            var list = new List<string>(2);
-            switch (mode)
-            {
-                case PreviewShapeMode.Hand:
-                    list.Add("Hand");
-                    if (identity == PreviewSenderIdentity.SelfLeft) list.Add("HandL");
-                    else if (identity == PreviewSenderIdentity.SelfRight) list.Add("HandR");
-                    break;
-                case PreviewShapeMode.Custom:
-                    list.Add("MCR_Indent");
-                    break;
-                default:
-                    list.Add("Finger");
-                    if (identity == PreviewSenderIdentity.SelfLeft) list.Add("FingerL");
-                    else if (identity == PreviewSenderIdentity.SelfRight) list.Add("FingerR");
-                    break;
-            }
-            return list;
-        }
-
         // The components the build uses.
         private static bool IsActive(MacaronIndent c) => c != null && c.enabled && c.gameObject.activeInHierarchy;
 
@@ -2086,24 +2062,6 @@ namespace liltoon_MCR.Indent
             prim.transform.localScale = localScale;
         }
 
-        public static GameObject CreateOrUpdateSceneTestHand(
-            Vector3 worldPos,
-            Quaternion worldRot,
-            PreviewShapeMode mode,
-            PreviewSenderIdentity identity,
-            float customRadius = DefaultCustomRadius,
-            float customHeight = DefaultCustomHeight,
-            float scale = 1f)
-        {
-            GameObject go = BuildArticulatedTestHand(worldPos, worldRot);
-            if (go != null)
-            {
-                go.transform.localScale = Vector3.one * Mathf.Clamp(scale, 0.25f, 4f);
-                UpdateTestHandLivePreview(true);
-            }
-            return go;
-        }
-
         private static Shader ResolveTestHandShader()
         {
             string[] candidates = { "Sprites/Default", "Hidden/Internal-Colored", "Standard" };
@@ -2178,20 +2136,6 @@ namespace liltoon_MCR.Indent
             }
         }
 
-#if LILMCR_VRCSDK_AVATARS
-        public static GameObject SpawnPlayModeTestHand(
-            Vector3 worldPos,
-            Quaternion worldRot,
-            PreviewShapeMode mode,
-            PreviewSenderIdentity identity,
-            float customRadius = DefaultCustomRadius,
-            float customHeight = DefaultCustomHeight,
-            float scale = 1f)
-        {
-            return CreateOrUpdateSceneTestHand(worldPos, worldRot, mode, identity, customRadius, customHeight, scale);
-        }
-#endif
-
         public static void DestroySceneTestHand()
         {
             GameObject go = FindSceneTestHand();
@@ -2211,11 +2155,6 @@ namespace liltoon_MCR.Indent
             ClearAllTrackedPreviewMPB();
             SaveEditedPreviewSources();
             SceneView.RepaintAll();
-        }
-
-        public static void DestroyPlayModeTestHand()
-        {
-            DestroySceneTestHand();
         }
     }
 
