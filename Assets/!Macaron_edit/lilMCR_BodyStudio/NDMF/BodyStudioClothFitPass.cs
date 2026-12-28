@@ -267,7 +267,21 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings,
             bool respectShapes)
         {
-            var rest = new RestPose { PreWorld = preWorld, BodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld) };
+            var rest = new RestPose { PreWorld = preWorld };
+            var surfaces = new List<(Vector3[] verts, int[] tris)>(bodyRenderers.Count);
+            for (int i = 0; i < bodyRenderers.Count; i++)
+            {
+                Renderer br = bodyRenderers[i];
+                Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
+                if (br == null || bm == null || bm.vertexCount == 0) continue;
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out _);
+                int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
+                if (bActiveTris.Length < 3) continue;
+                Vector3[] bRestWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, preWorld);
+                surfaces.Add((bRestWorld, bActiveTris));
+                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestWorldPos = bRestWorld, ActiveTris = bActiveTris });
+            }
+            rest.BodyBvh = BodySurfaceBvh.BuildFromWorldSurfaces(surfaces);
             if (rest.BodyBvh.TriangleCount == 0) return rest;
 
             for (int i = 0; i < targets.Count; i++)
@@ -310,19 +324,6 @@ namespace lilMCR.BodyStudio
                     LayerBvh = layerBvh,
                     LinkedBones = links.BonesOf(target.Renderer),
                 });
-            }
-            if (rest.Targets.Count == 0) return rest;
-
-            for (int i = 0; i < bodyRenderers.Count; i++)
-            {
-                Renderer br = bodyRenderers[i];
-                Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
-                if (br == null || bm == null || bm.vertexCount == 0) continue;
-                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out _);
-                int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
-                if (bActiveTris.Length < 3) continue;
-                Vector3[] bRestWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, preWorld);
-                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestWorldPos = bRestWorld, ActiveTris = bActiveTris });
             }
             return rest;
         }
