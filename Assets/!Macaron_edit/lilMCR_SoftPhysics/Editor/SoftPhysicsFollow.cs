@@ -360,7 +360,7 @@ namespace lilMCR.SoftPhysics
                 for (int i = 0; i < n; i++) sum += before[v * n + i];
                 greatest[piece[v]] = Mathf.Max(greatest[piece[v]], sum);
             }
-            float[] change = Change(Samples(source, skin, same, v => greatest[piece[v]] > Takes), plan.Worn(r), skin.world, same, before, free);
+            float[] change = Change(Samples(source, skin, same, v => greatest[piece[v]] > Takes).ToArray(), plan.Worn(r), skin.world, same, before, free);
             Hold(source, skin.world, same, before, change);
             Stiff(skin, piece, greatest, before, change);
 
@@ -521,15 +521,15 @@ namespace lilMCR.SoftPhysics
         /// How the shares of the clothes have to change so that every place on them moves as the skin below it, as well as their
         /// triangles can. Each round hands what is still missing in a place on to its corners.
         /// </summary>
-        float[] Change(List<Sample> samples, bool worn, Vector3[] at, int[] same, float[] before, float[] free)
+        float[] Change(Sample[] samples, bool worn, Vector3[] at, int[] same, float[] before, float[] free)
         {
             int n = bones.Count;
             var change = new float[before.Length];
-            var wanted = new float[samples.Count * n];
+            var wanted = new float[samples.Length * n];
             using (var lists = new ThreadLocal<(List<Near3> near, float[] skin)>(() => (new List<Near3>(), new float[n])))
-                Parallel.For(0, samples.Count, k =>
+                Parallel.For(0, samples.Length, k =>
                 {
-                    Sample s = samples[k];
+                    ref readonly Sample s = ref samples[k];
                     float hold = s.corners.x * free[s.a] + s.corners.y * free[s.b] + s.corners.z * free[s.c];
                     if (hold <= 0f) return;
                     Vector3 p = s.corners.x * at[s.a] + s.corners.y * at[s.b] + s.corners.z * at[s.c];
@@ -570,13 +570,13 @@ namespace lilMCR.SoftPhysics
                 all[same[s.c]] += s.area * s.corners.z;
             }
             // The places inside of triangles come first, then the vertices. Only the first ones tie vertices together.
-            int inside = samples.Count;
+            int inside = samples.Length;
             while (inside > 0 && samples[inside - 1].a == samples[inside - 1].b) inside--;
             var tied = new bool[at.Length];
             var ends = new Vector3Int[inside];
             for (int k = 0; k < inside; k++)
             {
-                Sample s = samples[k];
+                ref readonly Sample s = ref samples[k];
                 ends[k] = new Vector3Int(same[s.a], same[s.b], same[s.c]);
                 tied[ends[k].x] = tied[ends[k].y] = tied[ends[k].z] = true;
             }
@@ -584,14 +584,14 @@ namespace lilMCR.SoftPhysics
             for (int v = 0; v < tied.Length; v++)
                 if (tied[v] && all[v] > 0f) together.Add(v);
             var corners = new List<int>();          // samples: the vertices among them
-            for (int k = inside; k < samples.Count; k++)
+            for (int k = inside; k < samples.Length; k++)
                 if (tied[same[samples[k].a]]) corners.Add(k);
             // The bones have nothing to do with each other.
             Parallel.For(0, n, i =>
             {
                 bool any = false;
                 var now = new float[all.Length];
-                for (int k = 0; k < samples.Count; k++)
+                for (int k = 0; k < samples.Length; k++)
                 {
                     float w = wanted[k * n + i];
                     if (w == 0f) continue;
@@ -611,7 +611,7 @@ namespace lilMCR.SoftPhysics
                     foreach (int v in together) missing[v] = 0f;
                     for (int k = 0; k < inside; k++)
                     {
-                        Sample s = samples[k];
+                        ref readonly Sample s = ref samples[k];
                         int a = ends[k].x, b = ends[k].y, c = ends[k].z;
                         float m = s.area * (wanted[k * n + i] - s.corners.x * now[a] - s.corners.y * now[b] - s.corners.z * now[c]);
                         missing[a] += s.corners.x * m;
