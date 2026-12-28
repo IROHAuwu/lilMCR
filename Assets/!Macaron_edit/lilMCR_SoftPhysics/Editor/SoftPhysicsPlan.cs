@@ -524,9 +524,17 @@ namespace lilMCR.SoftPhysics
             left = right = null;
             float bestL = 0f, bestR = 0f;
             Transform foundL = null, foundR = null;
+            // Asked once: the animator is slow to answer, and merged outfits put many bones on the chest.
+            var humanoid = new HashSet<Transform>();
+            for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+            {
+                Transform bone = anim.GetBoneTransform((HumanBodyBones)i);
+                if (bone != null) humanoid.Add(bone);
+            }
+            humanoid.Remove(anim.GetBoneTransform(HumanBodyBones.UpperChest));
             void Visit(Transform t)
             {
-                if (t != root && IsHumanoid(anim, t) && t != anim.GetBoneTransform(HumanBodyBones.UpperChest)) return;
+                if (t != root && humanoid.Contains(t)) return;
                 if (t != root && Named(t.name) && !HoldsHumanoid(anim, t))
                 {
                     // A bone for both sides carries something over there. A pendant that hangs in the middle is no reason to look on.
@@ -555,13 +563,6 @@ namespace lilMCR.SoftPhysics
             Transform[] all = top.GetComponentsInChildren<Transform>(true);
             foreach (Transform t in all) sum += frame.ToLocal(t.position).x;
             return sum / all.Length;
-        }
-
-        static bool IsHumanoid(Animator anim, Transform t)
-        {
-            for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
-                if (anim.GetBoneTransform((HumanBodyBones)i) == t) return true;
-            return false;
         }
 
         static bool HoldsHumanoid(Animator anim, Transform t)
