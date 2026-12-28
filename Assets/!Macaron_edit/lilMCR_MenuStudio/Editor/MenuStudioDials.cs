@@ -180,9 +180,9 @@ namespace lilMCR.MenuStudio
 
         /// <summary>
         /// One drive's keys on a 0–100% track. Drag a dot to move it (the preview follows), click an empty spot to add a
-        /// key there, right-click a dot to remove it (at least two stay). Returns the key that was picked, or -1.
+        /// key there, right-click a dot to remove it (at least two stay).
         /// </summary>
-        public static int KeyTrack(MSDrive d, ref float preview)
+        public static void KeyTrack(MSDrive d, ref float preview)
         {
             Styles();
             int id = GUIUtility.GetControlID(FocusType.Passive);
@@ -196,7 +196,6 @@ namespace lilMCR.MenuStudio
                 float dist = Mathf.Abs(e.mousePosition.x - X(d.keys[k].time));
                 if (dist < best && Mathf.Abs(e.mousePosition.y - y) < 10f) { best = dist; near = k; }
             }
-            int picked = -1;
             switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown:
@@ -208,8 +207,8 @@ namespace lilMCR.MenuStudio
                         break;
                     }
                     if (e.button != 0) break;
-                    if (near >= 0) { s_key = near; preview = d.keys[near].time; picked = near; }
-                    else { d.keys.Add(new MSKey(t, MSAnim.Evaluate(d, t))); s_key = d.keys.Count - 1; preview = t; picked = s_key; }
+                    if (near >= 0) { s_key = near; preview = d.keys[near].time; }
+                    else { d.keys.Add(new MSKey(t, MSAnim.Evaluate(d, t))); s_key = d.keys.Count - 1; preview = t; }
                     GUI.changed = true; GUIUtility.hotControl = id; e.Use();
                     break;
                 case EventType.MouseDrag:
@@ -217,7 +216,7 @@ namespace lilMCR.MenuStudio
                     var key = d.keys[s_key];
                     key.time = Mathf.Clamp01(Mathf.InverseLerp(x0, x1, e.mousePosition.x));
                     d.keys[s_key] = key;
-                    preview = key.time; picked = s_key;
+                    preview = key.time;
                     GUI.changed = true; e.Use();
                     break;
                 case EventType.MouseUp:
@@ -243,7 +242,6 @@ namespace lilMCR.MenuStudio
                     break;
             }
             if (row.Contains(e.mousePosition) && e.type == EventType.MouseMove) HandleUtility.Repaint();
-            return picked;
         }
     }
 }

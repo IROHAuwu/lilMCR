@@ -616,19 +616,19 @@ namespace lilMCR.MenuStudio
                 }
                 else if (opens)
                 {
-                    slot.submenu = model.PageForAsset(targetPage, ctrl.subMenu, leaf, null, null);
+                    slot.submenu = model.PageForAsset(targetPage, ctrl.subMenu, leaf);
                     if (slot.submenu != null)
                     {
                         seen[ctrl.subMenu] = slot.submenu;
                         slot.submenu.vfFolderPath = itemPath;
-                        TagSubtreeAsVrcFury(model, slot.submenu, vfComp, itemPath, order);
+                        TagSubtreeAsVrcFury(slot.submenu, vfComp, itemPath, order);
                     }
                 }
                 targetPage.slots.Add(slot);
             }
         }
 
-        static void TagSubtreeAsVrcFury(MSModel model, MSPage page, Component vfComp, string folderPath, int order)
+        static void TagSubtreeAsVrcFury(MSPage page, Component vfComp, string folderPath, int order)
         {
             if (page == null) return;
             page.vfFolderPath = folderPath;
@@ -641,7 +641,7 @@ namespace lilMCR.MenuStudio
                 string childPath = CombinePath(folderPath, s.name);
                 if (string.IsNullOrEmpty(s.vfSourcePath)) s.vfSourcePath = childPath;
                 if (string.IsNullOrEmpty(s.vfCurrentPath)) s.vfCurrentPath = childPath;
-                if (s.submenu != null) TagSubtreeAsVrcFury(model, s.submenu, vfComp, childPath, order);
+                if (s.submenu != null) TagSubtreeAsVrcFury(s.submenu, vfComp, childPath, order);
             }
         }
 
@@ -683,8 +683,6 @@ namespace lilMCR.MenuStudio
                 vfComponent = comp,
                 vfSourcePath = normalizedPath,
                 vfCurrentPath = normalizedPath,
-                vfSlider = isSlider,
-                vfHoldButton = isHold,
                 vfDefaultOn = defaultOn,
                 vfSaved = saved,
                 vfReadOnlySchema = legacy,

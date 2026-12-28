@@ -45,7 +45,6 @@ namespace lilMCR.MenuStudio
         int split;                     // which VRChat page of the current menu (MA splits over 8)
         MSSlot selected;
         bool needsRebuild = true;
-        bool forceNextRebuild = true;
         bool doctorDirty = true;
         int lastFingerprint;
         double lastBuild;
@@ -168,7 +167,6 @@ namespace lilMCR.MenuStudio
         void ForceDirty()
         {
             exclusiveFor = null;
-            forceNextRebuild = true;
             doctorDirty = true;
             needsRebuild = true;
             Repaint();
@@ -178,10 +176,10 @@ namespace lilMCR.MenuStudio
         {
             if (model != null) model.boneAncestors = null;
             if (avatar == null) return;
-            if (needsRebuild || forceNextRebuild) { Repaint(); return; }
+            if (needsRebuild) { Repaint(); return; }
 
             int fp = MSModel.ComputeHierarchyFingerprint(avatar);
-            if (!forceNextRebuild && fp == lastFingerprint) return;
+            if (fp == lastFingerprint) return;
             needsRebuild = true;
             Repaint();
         }
@@ -212,7 +210,6 @@ namespace lilMCR.MenuStudio
                 if (tr == null || tr.IsChildOf(avatar.transform))
                 {
                     if (model != null) model.boneAncestors = null;
-                    forceNextRebuild = true;
                     doctorDirty = true;
                     needsRebuild = true;
                     break;
@@ -242,7 +239,6 @@ namespace lilMCR.MenuStudio
         void Rebuild()
         {
             needsRebuild = false;
-            forceNextRebuild = false;
             lastBuild = EditorApplication.timeSinceStartup;
             lastFingerprint = MSModel.ComputeHierarchyFingerprint(avatar);
 
@@ -492,7 +488,7 @@ namespace lilMCR.MenuStudio
         /// A control name as VRChat shows it, for the wheel: bold / italic / color / size / mark / underline / strikethrough are kept (size scaled to the
         /// wheel), other tags dropped, and a center-title line (voffset) left out — the center shows that.
         /// </summary>
-        static string WheelText(string raw, bool keepColor)
+        static string WheelText(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "";
             var lines = raw.Split('\n');
@@ -507,8 +503,7 @@ namespace lilMCR.MenuStudio
             {
                 string tag = mt.Groups[2].Value.ToLowerInvariant();
                 bool close = mt.Groups[1].Value == "/";
-                if (tag == "b" || tag == "i" || tag == "mark" || tag == "u" || tag == "s") return mt.Value;
-                if (tag == "color") return keepColor ? mt.Value : "";
+                if (tag == "b" || tag == "i" || tag == "mark" || tag == "u" || tag == "s" || tag == "color") return mt.Value;
                 if (tag == "size")
                 {
                     if (close) return "</size>";
@@ -658,7 +653,6 @@ namespace lilMCR.MenuStudio
             int m = shown.Count + 1;                    // + Back at the top
             float a = 360f / m;
             var e = Event.current;
-            bool pro = EditorGUIUtility.isProSkin;
 
             // hit test
             int sector = -1;
@@ -817,7 +811,7 @@ namespace lilMCR.MenuStudio
                 Color oldGui = GUI.color;
                 if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.35f);   // a faint placeholder where it will land
                 if (icon != null) GUI.DrawTexture(new Rect(p.x - iconHalf, p.y - iconHalf - 8, iconHalf * 2, iconHalf * 2), icon, ScaleMode.ScaleToFit, true);
-                string name = WheelText(s.name, true);
+                string name = WheelText(s.name);
                 if (s.kind == MSSlotKind.More) name = s.name;
                 if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = "<color=#9aa>" + MSText.T("（留白）") + "</color>";
                 ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? iconHalf - 6 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
@@ -862,7 +856,7 @@ namespace lilMCR.MenuStudio
             trashCenter = new Vector2(trashRow.center.x, trashRow.center.y);
             if (e.type == EventType.Repaint) DrawTrash();
 
-            if (e.type == EventType.Repaint) DrawDragGhost(c, R, r, a, shown, sector);
+            if (e.type == EventType.Repaint) DrawDragGhost(shown, sector);
 
             HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
         }
@@ -925,7 +919,7 @@ namespace lilMCR.MenuStudio
         /// The dragged slot as a semi-transparent bubble under the mouse (picked up with a small grow), a ring that fills
         /// while it rests on another slot ("make a folder"), and after a drop a short glide to where it went.
         /// </summary>
-        void DrawDragGhost(Vector2 c, float R, float r, float a, List<MSSlot> shown, int sector)
+        void DrawDragGhost(List<MSSlot> shown, int sector)
         {
             double now = EditorApplication.timeSinceStartup;
             MSSlot s = null;
@@ -953,7 +947,6 @@ namespace lilMCR.MenuStudio
             else return;
 
             float rad = GhostRadius * scale;
-            bool pro = EditorGUIUtility.isProSkin;
             Color fill = Color.Lerp(WheelInner, Color.white, 0.12f);
             Handles.BeginGUI();
             Handles.color = new Color(0f, 0f, 0f, 0.22f * alpha);
@@ -983,7 +976,7 @@ namespace lilMCR.MenuStudio
             Color oldGui = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
             if (s.icon != null) GUI.DrawTexture(new Rect(pos.x - 17 * scale, pos.y - 24 * scale, 34 * scale, 34 * scale), s.icon, ScaleMode.ScaleToFit, true);
-            string name = WheelText(s.name, true);
+            string name = WheelText(s.name);
             if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = MSText.T("（留白）");
             if (dragging && groupReady) name = MSText.T("合成資料夾");
             ShadowLabel(new Rect(pos.x - 40, pos.y + (s.icon != null ? 11 : -8) * scale, 80, 30), name, s_slotLabel, s_slotShadow);
@@ -1715,7 +1708,7 @@ namespace lilMCR.MenuStudio
                 if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
                 if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); ForceDirty(); }
                 DrawStyler(item);
-                DrawIcon(item, s);
+                DrawIcon(item);
             }
             GUILayout.Space(2);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -1833,7 +1826,7 @@ namespace lilMCR.MenuStudio
             ForceDirty();
         }
 
-        void DrawIcon(ModularAvatarMenuItem item, MSSlot s)
+        void DrawIcon(ModularAvatarMenuItem item)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -2011,7 +2004,7 @@ namespace lilMCR.MenuStudio
                     var go = o.Object != null ? o.Object.Get(ot) : null;
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (!ObjectName(go)) continue;
+                        ObjectName(go);
                         int was = o.Active ? 0 : 1;
                         int now = GUILayout.Toolbar(was, showHide, EditorStyles.miniButton, GUILayout.Width(90));
                         bool remove = GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22));
@@ -2040,7 +2033,7 @@ namespace lilMCR.MenuStudio
                     var go = sh.Object != null ? sh.Object.Get(sc) : null;
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (!ObjectName(go)) continue;
+                        ObjectName(go);
                         string what = sh.ShapeName + "  " + (sh.ChangeType == ShapeChangeType.Delete ? MSText.T("刪除") : "→ " + Mathf.RoundToInt(sh.Value));
                         GUILayout.Label(what, EditorStyles.miniLabel, GUILayout.Width(120));
                         if (GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22)))
@@ -2067,7 +2060,7 @@ namespace lilMCR.MenuStudio
                     var go = m.Object != null ? m.Object.Get(ms) : null;
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (!ObjectName(go)) continue;
+                        ObjectName(go);
                         GUILayout.Label("→ " + (m.Material != null ? m.Material.name : "-"), EditorStyles.miniLabel, GUILayout.Width(120));
                         if (GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22)))
                         {
@@ -2088,15 +2081,15 @@ namespace lilMCR.MenuStudio
             if (rc != null) EditorGUILayout.LabelField(rc.GetType().Name.Replace("ModularAvatar", "MA "), EditorStyles.miniLabel);
         }
 
-        /// <summary>The object's icon and name (click selects it); a missing object shows as such. False = nothing more to draw.</summary>
-        bool ObjectName(GameObject go)
+        /// <summary>The object's icon and name (click selects it); a missing object shows as such.</summary>
+        void ObjectName(GameObject go)
         {
             if (go == null)
             {
                 var c = GUI.color; GUI.color = new Color(1f, 0.6f, 0.6f);
                 GUILayout.Label(MSText.T("（找不到物件）"), EditorStyles.miniLabel);
                 GUI.color = c;
-                return true;
+                return;
             }
             var content = new GUIContent(go.name, AssetPreview.GetMiniThumbnail(go));
             if (GUILayout.Button(content, s_rowName, GUILayout.Height(18), GUILayout.MinWidth(60)))
@@ -2104,7 +2097,6 @@ namespace lilMCR.MenuStudio
                 Selection.activeObject = go;
                 EditorGUIUtility.PingObject(go);
             }
-            return true;
         }
 
         /// <summary>Tick the toggles (anywhere in the menu) this one is exclusive with; each tick applies at once (Undo-able).</summary>

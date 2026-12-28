@@ -147,9 +147,9 @@ namespace lilMCR.MenuStudio
         /// Drive fields are edited in place, so the old state is put back for a moment and recorded before the new one
         /// is applied: Ctrl+Z then returns to the state before the edit.
         /// </summary>
-        static void CommitDrive(MSDrive d, MSDrive before, UnityEngine.Object owner, MSDrive after = null)
+        static void CommitDrive(MSDrive d, MSDrive before, UnityEngine.Object owner)
         {
-            if (after == null) after = d.Clone();
+            var after = d.Clone();
             CopyDrive(before, d);
             Undo.RecordObject(owner, UndoName);
             CopyDrive(after, d);

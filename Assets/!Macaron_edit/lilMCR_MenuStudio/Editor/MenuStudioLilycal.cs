@@ -345,7 +345,6 @@ namespace lilMCR.MenuStudio
                     submenu = subPage,
                     liComponent = c,
                     liSourceObject = c.gameObject,
-                    liParentFolder = ResolveFolderParent(c),
                     liOrder = OrderOf(c),
                 };
                 folderSlotPending[c] = slot;
@@ -417,7 +416,6 @@ namespace lilMCR.MenuStudio
                     {
                         maSlot.liComponent = c;
                         maSlot.liSourceObject = c.gameObject;
-                        maSlot.liParentFolder = ResolveFolderParent(c);
                     }
                     continue;
                 }
@@ -436,7 +434,6 @@ namespace lilMCR.MenuStudio
                     value = 1f,
                     liComponent = c,
                     liSourceObject = c.gameObject,
-                    liParentFolder = ResolveFolderParent(c),
                     liOrder = OrderOf(c),
                 });
             }
@@ -547,7 +544,6 @@ namespace lilMCR.MenuStudio
                         submenu = changerPage,
                         liComponent = changer,
                         liSourceObject = changer.gameObject,
-                        liParentFolder = ResolveFolderParent(changer),
                         liOrder = OrderOf(changer),
                     });
                 }
@@ -590,7 +586,6 @@ namespace lilMCR.MenuStudio
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
                     liComponent = changer,
                     liCostumeIndex = i,
-                    liParentFolder = ovFolder,
                     liSourceObject = changer.gameObject,
                     liOrder = OrderOf(changer),
                 });
@@ -664,7 +659,6 @@ namespace lilMCR.MenuStudio
                     icon = icon,
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
                     liComponent = d,
-                    liParentFolder = folder,
                     liSourceObject = d.gameObject,
                     liAutoDresser = true,
                     liOrder = OrderOf(settingsComp),   // the dressers become choices of one Costume Changer there
@@ -1020,10 +1014,7 @@ namespace lilMCR.MenuStudio
                 }
 
                 // Case B: Create a dedicated lightweight menu-only proxy MA Menu Item inside targetPage.childRoot
-                var ctrlType = slot.type == VRCExpressionsMenu.Control.ControlType.SubMenu && slot.liCostumeIndex < 0 && IsMenuFolder(slot.liComponent)
-                    ? VRCExpressionsMenu.Control.ControlType.SubMenu
-                    : slot.type;
-                var proxy = MSEdit.CreateProxyMenuItemForLI(parent, sibling, MSEdit.PlainName(slot.name), slot.icon, ctrlType);
+                var proxy = MSEdit.CreateProxyMenuItemForLI(parent, sibling, MSEdit.PlainName(slot.name), slot.icon, slot.type);
                 if (proxy == null) return false;
 
                 var oldCoLocatedItem = (slot.item != null && slot.liSourceObject != null && slot.item.gameObject == slot.liSourceObject)

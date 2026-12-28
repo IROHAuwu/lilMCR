@@ -80,11 +80,10 @@ namespace lilMCR.MenuStudio
             {
                 var ctrl = layer.animatorController as AnimatorController;
                 if (layer.isDefault || ctrl == null) continue;
-                AnimatorControllerParameterType type = AnimatorControllerParameterType.Float;
                 bool found = false;
-                foreach (var cp in ctrl.parameters) if (cp.name == parameter) { type = cp.type; found = true; }
+                foreach (var cp in ctrl.parameters) if (cp.name == parameter) found = true;
                 if (!found) continue;
-                foreach (var l in ctrl.layers) ScanStrict(l.stateMachine, parameter, value, type, clips);
+                foreach (var l in ctrl.layers) ScanStrict(l.stateMachine, parameter, value, clips);
             }
             foreach (var clip in clips)
             {
@@ -107,7 +106,7 @@ namespace lilMCR.MenuStudio
             return list;
         }
 
-        static void ScanStrict(AnimatorStateMachine sm, string p, float v, AnimatorControllerParameterType type, HashSet<AnimationClip> clips)
+        static void ScanStrict(AnimatorStateMachine sm, string p, float v, HashSet<AnimationClip> clips)
         {
             if (sm == null) return;
             var trs = new List<AnimatorTransitionBase>(sm.anyStateTransitions);
@@ -115,14 +114,14 @@ namespace lilMCR.MenuStudio
             foreach (var cs in sm.states) trs.AddRange(cs.state.transitions);
             foreach (var t in trs)
             {
-                if (t == null || !Holds(t.conditions, p, v, type)) continue;
-                if (t.destinationState != null) Collect(t.destinationState.motion, clips, null, 0, false);
+                if (t == null || !Holds(t.conditions, p, v)) continue;
+                if (t.destinationState != null) Collect(t.destinationState.motion, clips, null, false);
             }
-            foreach (var child in sm.stateMachines) ScanStrict(child.stateMachine, p, v, type, clips);
+            foreach (var child in sm.stateMachines) ScanStrict(child.stateMachine, p, v, clips);
         }
 
         /// <summary>The transition mentions the parameter and this value satisfies every condition on it.</summary>
-        static bool Holds(AnimatorCondition[] conditions, string p, float v, AnimatorControllerParameterType type)
+        static bool Holds(AnimatorCondition[] conditions, string p, float v)
         {
             if (conditions == null) return false;
             bool mentioned = false;
@@ -169,13 +168,13 @@ namespace lilMCR.MenuStudio
         {
             if (sm == null) return;
             foreach (var t in sm.anyStateTransitions) Follow(t, parameter, value, isInt, clips);
-            foreach (var t in sm.entryTransitions) if (Matches(t.conditions, parameter, value, isInt) && t.destinationState != null) Collect(t.destinationState.motion, clips, null, 0, false);
+            foreach (var t in sm.entryTransitions) if (Matches(t.conditions, parameter, value, isInt) && t.destinationState != null) Collect(t.destinationState.motion, clips, null, false);
             foreach (var cs in sm.states)
             {
                 foreach (var t in cs.state.transitions) Follow(t, parameter, value, isInt, clips);
                 // a blend tree that blends by this parameter (radial-style) or a state timed by it
-                if (cs.state.timeParameterActive && cs.state.timeParameter == parameter) Collect(cs.state.motion, clips, null, 0, false);
-                Collect(cs.state.motion, clips, parameter, value, true);
+                if (cs.state.timeParameterActive && cs.state.timeParameter == parameter) Collect(cs.state.motion, clips, null, false);
+                Collect(cs.state.motion, clips, parameter, true);
             }
             foreach (var child in sm.stateMachines) Scan(child.stateMachine, parameter, value, isInt, clips);
         }
@@ -183,9 +182,9 @@ namespace lilMCR.MenuStudio
         static void Follow(AnimatorStateTransition t, string parameter, float value, bool isInt, HashSet<AnimationClip> clips)
         {
             if (t == null || !Matches(t.conditions, parameter, value, isInt)) return;
-            if (t.destinationState != null) Collect(t.destinationState.motion, clips, null, 0, false);
+            if (t.destinationState != null) Collect(t.destinationState.motion, clips, null, false);
             else if (t.destinationStateMachine != null)
-                foreach (var cs in t.destinationStateMachine.states) Collect(cs.state.motion, clips, null, 0, false);
+                foreach (var cs in t.destinationStateMachine.states) Collect(cs.state.motion, clips, null, false);
         }
 
         /// <summary>A condition on the parameter that this menu value makes true (any for bool / float; equal for int).</summary>
@@ -210,7 +209,7 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>Clips of a motion. With onlyBlendBy set, only blend trees that blend by that parameter count.</summary>
-        static void Collect(Motion m, HashSet<AnimationClip> clips, string onlyBlendBy, float value, bool needBlend)
+        static void Collect(Motion m, HashSet<AnimationClip> clips, string onlyBlendBy, bool needBlend)
         {
             if (m == null) return;
             var clip = m as AnimationClip;
@@ -220,7 +219,7 @@ namespace lilMCR.MenuStudio
             bool direct = tree.blendType == BlendTreeType.Direct;   // each child has a parameter of its own; the tree's two are unused
             bool by = !direct && (tree.blendParameter == onlyBlendBy || (tree.blendType != BlendTreeType.Simple1D && tree.blendParameterY == onlyBlendBy));
             foreach (var child in tree.children)
-                Collect(child.motion, clips, onlyBlendBy, value, needBlend && !by && !(direct && child.directBlendParameter == onlyBlendBy));
+                Collect(child.motion, clips, onlyBlendBy, needBlend && !by && !(direct && child.directBlendParameter == onlyBlendBy));
         }
 
         /// <summary>The parameters the avatar's MA Merge Motions (Blend Tree) blend by.</summary>

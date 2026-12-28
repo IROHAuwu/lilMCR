@@ -49,8 +49,6 @@ namespace lilMCR.MenuStudio
         public Component vfSpsOptions;
         public string vfSourcePath = "";
         public string vfCurrentPath = "";
-        public bool vfSlider;
-        public bool vfHoldButton;
         public bool vfDefaultOn;
         public bool vfSaved;
         public bool vfIsSpsChild;
@@ -61,7 +59,6 @@ namespace lilMCR.MenuStudio
         // lilycalInventory metadata
         public Component liComponent;
         public int liCostumeIndex = -1;
-        public Component liParentFolder;
         public GameObject liSourceObject;
         public bool liAutoDresser;
         /// <summary>Place among the lilycalInventory controls of a page (see MSLilycal.SortPages).</summary>
@@ -404,7 +401,7 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        internal MSPage PageForAsset(MSPage parent, VRCExpressionsMenu expMenu, string title, ModularAvatarMenuInstaller installer, Component target)
+        internal MSPage PageForAsset(MSPage parent, VRCExpressionsMenu expMenu, string title)
         {
             if (expMenu == null || HasAncestorAsset(parent, expMenu)) return null;
             var key = new AssetPageKey(parent, expMenu);
@@ -412,7 +409,7 @@ namespace lilMCR.MenuStudio
             if (pages.TryGetValue(key, out existing)) return existing;
             var page = new MSPage { key = key, parent = parent, title = title, asset = expMenu };
             pages[key] = page;
-            var childCtx = new Ctx(this, page, installer, target);
+            var childCtx = new Ctx(this, page, null, null);
             childCtx.PushMenuContents(expMenu);
             FillPending();   // the submenus below it: the queue of the first pass is already done here
             return page;
