@@ -130,7 +130,7 @@ namespace liltoon_MCR.NeckSeam
                     Dots(part);
                 }
                 bool any = false;
-                foreach (var p in plan.Parts) any |= p.Color || p.NormalCount > 0 || p.Layers.Count > 0 || p.WeightCount > 0;
+                foreach (var p in plan.Parts) any |= p.NormalCount > 0 || p.WeightCount > 0 || NeckOutput.ChangesMaterialPublic(p, s.MatchShadow);
                 if (!any)
                     throw new InvalidOperationException(NeckText.Pick("沒有任何地方需要變更：頭與身體在接縫上已經一致，或沒有開啟任何項目。",
                         "Nothing would change: head and body already match at the seam, or nothing is turned on.",

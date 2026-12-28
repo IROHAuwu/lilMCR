@@ -224,6 +224,46 @@ public static class NeckMeshChecks
         finally { Object.DestroyImmediate(own); Object.DestroyImmediate(other); }
     }
 
+    // "Match shadow settings" alone is a change: it has no texture, layer or vertex of its own.
+    static void CheckShadowOnly()
+    {
+        var made = new System.Collections.Generic.List<Object>();
+        SkinnedMeshRenderer Side(string name, float from, float to)
+        {
+            const int N = 6;
+            var points = new Vector3[2 * N]; var uvs = new Vector2[2 * N]; var tris = new int[6 * (N - 1)];
+            for (int i = 0; i < N; i++)
+            {
+                points[2 * i] = new Vector3(i * .01f, from, 0); points[2 * i + 1] = new Vector3(i * .01f, to, 0);
+                uvs[2 * i] = new Vector2(i / (N - 1f), 0); uvs[2 * i + 1] = new Vector2(i / (N - 1f), 1);
+                if (i > 0) new[] { 2 * i - 2, 2 * i - 1, 2 * i, 2 * i, 2 * i - 1, 2 * i + 1 }.CopyTo(tris, 6 * i - 6);
+            }
+            var mesh = new Mesh { name = name, vertices = points, uv = uvs, triangles = tris }; made.Add(mesh);
+            mesh.RecalculateNormals(); mesh.RecalculateTangents();
+            var material = new Material(MacaronCore.MainShader); made.Add(material);
+            var go = new GameObject(name); made.Add(go);
+            var r = go.AddComponent<SkinnedMeshRenderer>(); r.sharedMesh = mesh; r.sharedMaterial = material;
+            return r;
+        }
+        try
+        {
+            var head = Side("NeckTestHead", 0f, .01f); var body = Side("NeckTestBody", 0f, -.01f);
+            head.sharedMaterial.SetFloat("_ShadowBorder", .3f); body.sharedMaterial.SetFloat("_ShadowBorder", .7f);
+            var s = new NeckSettings { Center = new Vector3(.025f, 0, 0), Color = false, Normal = false, Material = false, Weights = false, MatchShadow = true };
+            using (var plan = NeckPlan.Build(head, 0, body, 0, s, null))
+            {
+                Require(plan.Parts.Count == 1 && !plan.Parts[0].IsHead, "only the body follows");
+                var copy = NeckOutput.MakeMaterial(plan.Parts[0], null, true); made.Add(copy);
+                Require(copy.GetFloat("_ShadowBorder") == .3f, "shadow setting not taken over");
+            }
+            s.MatchShadow = false;
+            bool refused = false;
+            try { NeckPlan.Build(head, 0, body, 0, s, null).Dispose(); } catch (InvalidOperationException) { refused = true; }
+            Require(refused, "a plan without any change");
+        }
+        finally { foreach (var o in made) Object.DestroyImmediate(o); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
@@ -256,7 +296,7 @@ public static class NeckMeshChecks
         Case("scale down", new Vector3(.2f, .5f, .75f), r);
         Case("zero tangent", s, Quaternion.identity, zero:true);
         Case("singular", new Vector3(2, 0, 4), Quaternion.identity, singular:true);
-        foreach (var check in new Action[] { CheckNotification, CheckEmptyWeights, CheckShadowMaskTypes })
+        foreach (var check in new Action[] { CheckNotification, CheckEmptyWeights, CheckShadowMaskTypes, CheckShadowOnly })
         {
             try { check(); report.AppendLine("NECK PASS " + check.Method.Name); passed++; }
             catch (Exception e) { report.AppendLine("NECK FAIL " + check.Method.Name + " " + e); failed++; }
