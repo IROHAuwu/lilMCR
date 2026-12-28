@@ -23,7 +23,6 @@ namespace liltoon_MCR
         public static Func<GameObject, Renderer, int, Material, bool> GetSlotEnabled;
         public static Func<GameObject, Renderer, int, Material, bool, string> SetMaterialSlot;
         public static Func<GameObject, bool, string> AddOrUpdateIndent;
-        public static Func<GameObject, string> RemoveIndent;
         public static Action<GameObject, Action> DrawEmbeddedAvatarPanel;
         public static Action<GameObject> OpenSetupWindow;
         public static Action OnUnifiedWindowClosed;

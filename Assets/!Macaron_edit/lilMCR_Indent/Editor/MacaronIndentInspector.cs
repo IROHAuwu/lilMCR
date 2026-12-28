@@ -45,7 +45,6 @@ namespace liltoon_MCR.Indent
             MacaronIndentBridge.SyncPreviewSourceEdits = MacaronIndentPreview.SyncEditablePreviewSources;
             MacaronIndentBridge.SetMaterialSlot = SetMaterialSlot;
             MacaronIndentBridge.AddOrUpdateIndent = AddOrUpdateIndentFromBridge;
-            MacaronIndentBridge.RemoveIndent = RemoveIndentFromBridge;
             MacaronIndentBridge.DrawEmbeddedAvatarPanel = DrawEmbeddedAvatarPanel;
             MacaronIndentBridge.OpenSetupWindow = MacaronIndentWindow.OpenFor;
             MacaronIndentBridge.OnUnifiedWindowClosed = OnUnifiedWindowClosed;
@@ -172,14 +171,6 @@ namespace liltoon_MCR.Indent
             if (avatarRoot == null || EditorUtility.IsPersistent(avatarRoot)) return null;
             MacaronIndentWindow.AddOrUpdateIndentOnAvatar(avatarRoot, out string message, false);
             return message;
-        }
-
-        private static string RemoveIndentFromBridge(GameObject avatarRoot)
-        {
-            if (avatarRoot == null || EditorUtility.IsPersistent(avatarRoot)) return null;
-            MacaronIndent comp = avatarRoot.GetComponentInChildren<MacaronIndent>(true);
-            if (comp == null) return null;
-            return MacaronIndentWindow.RemoveIndentFromAvatar(avatarRoot, comp);
         }
 
         public override void OnInspectorGUI()
