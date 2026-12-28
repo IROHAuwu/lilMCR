@@ -74,7 +74,7 @@ namespace lilMCR.BodyStudio
         /// Draws the left interactive 2D avatar preview column (tab bar, Front/Side mode toggle,
         /// Overall Height pill, live 2D Front/Side render canvases, and bottom measurement card).
         /// </summary>
-        public bool Draw(
+        public void Draw(
             GameObject avatarRoot,
             BodyBoneMap boneMap,
             BodyStudioDraft draft,
@@ -90,7 +90,6 @@ namespace lilMCR.BodyStudio
             InitStyles();
             tabChanged = false;
             regionClicked = false;
-            bool changed = false;
 
             // 1. Main / Fine Parts / Presets tab toggle
             int nextTab = GUILayout.Toolbar(
@@ -107,7 +106,6 @@ namespace lilMCR.BodyStudio
                 activeTab = (BodyStudioTab)nextTab;
                 selectedRegion = NormalizeRegionForTab(selectedRegion, activeTab);
                 tabChanged = true;
-                changed = true;
             }
 
             GUILayout.Space(4f);
@@ -128,7 +126,6 @@ namespace lilMCR.BodyStudio
                 {
                     viewSide = (BodyStudioViewSide)nextView;
                     hoveredRegion = BodyStudioRegionId.None;
-                    changed = true;
                 }
 
                 showRegionMarkers = GUILayout.Toggle(
@@ -148,7 +145,6 @@ namespace lilMCR.BodyStudio
             {
                 selectedRegion = BodyStudioRegionId.OverallHeight;
                 regionClicked = true;
-                changed = true;
             }
 
             GUILayout.Space(4f);
@@ -169,15 +165,12 @@ namespace lilMCR.BodyStudio
             if (DrawLivePreviewArea(avatarRoot, boneMap, draft, activeTab, viewSide, outerRect, ref selectedRegion))
             {
                 regionClicked = true;
-                changed = true;
             }
 
             GUILayout.Space(6f);
 
             // 5. Bottom Real-Time Measurement Card (Read-Only)
             DrawMeasurementCard(metrics, hasHumanoid);
-
-            return changed;
         }
 
         private bool DrawOverallHeightButton(bool isSelected, bool isModified)
