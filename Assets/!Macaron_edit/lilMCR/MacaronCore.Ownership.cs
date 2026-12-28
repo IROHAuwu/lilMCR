@@ -1116,7 +1116,6 @@ namespace liltoon_MCR
         {
             public AnimationClip Clip;
             public Transform PathRoot;
-            public UnityEngine.Object Controller;
         }
 
         /// <summary>
@@ -1356,16 +1355,16 @@ namespace liltoon_MCR
                 if(rc == null || pathRoot == null) return;
                 scratch.Clear();
                 CollectControllerClips(rc, scratch, new HashSet<AnimationClip>());
-                AddScratch(ctrlObj, pathRoot);
+                AddScratch(pathRoot);
             }
 
-            void AddScratch(UnityEngine.Object source, Transform pathRoot)
+            void AddScratch(Transform pathRoot)
             {
                 for(int i = 0; i < scratch.Count; i++)
                 {
                     AnimationClip clip = scratch[i];
                     if(clip != null && seenPairs.Add((clip, pathRoot)))
-                        result.Add(new ScopedAnimationClip { Clip = clip, PathRoot = pathRoot, Controller = source });
+                        result.Add(new ScopedAnimationClip { Clip = clip, PathRoot = pathRoot });
                 }
             }
 
@@ -1395,7 +1394,7 @@ namespace liltoon_MCR
                 if(motion == null) continue;
                 scratch.Clear();
                 CollectMotionClips(motion, scratch, new HashSet<AnimationClip>(), new HashSet<BlendTree>());
-                AddScratch(motion, ResolveMergeAnimatorPathRoot(c, avatar.transform));
+                AddScratch(ResolveMergeAnimatorPathRoot(c, avatar.transform));
             }
             return result;
         }
