@@ -6,19 +6,7 @@ namespace lilMCR.MenuStudio
     /// <summary>4-language UI text of Menu Studio. Keys are Traditional Chinese; the column follows ML.Current.</summary>
     internal static class MSText
     {
-        public static string T(string zh)
-        {
-            if (zh == null) return null;
-            var lang = ML.Current;
-            string[] row;
-            if (lang == ML.Language.ChineseTraditional || !Table.TryGetValue(zh, out row)) return zh;
-            switch (lang)
-            {
-                case ML.Language.Japanese: return row[1];
-                case ML.Language.Korean: return row[2];
-                default: return row[0];
-            }
-        }
+        public static string T(string zh) { return ML.T(Table, zh); }
 
         public static string F(string zh, params object[] args) { return string.Format(T(zh), args); }
 

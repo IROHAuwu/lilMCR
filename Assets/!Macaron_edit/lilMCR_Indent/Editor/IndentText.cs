@@ -11,18 +11,7 @@ namespace liltoon_MCR.Indent
     /// </summary>
     internal static class IT
     {
-        public static string T(string zh)
-        {
-            if (zh == null) return null;
-            ML.Language lang = ML.Current;
-            if (lang == ML.Language.ChineseTraditional || !Table.TryGetValue(zh, out string[] row)) return zh;
-            switch (lang)
-            {
-                case ML.Language.Japanese: return row[1];
-                case ML.Language.Korean: return row[2];
-                default: return row[0];
-            }
-        }
+        public static string T(string zh) { return ML.T(Table, zh); }
 
         public static string F(string zh, params object[] args)
         {

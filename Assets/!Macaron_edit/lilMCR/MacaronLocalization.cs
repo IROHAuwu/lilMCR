@@ -104,6 +104,16 @@ namespace liltoon_MCR
             catch(FormatException) { return string.Format(zhFormat, args); }
         }
 
+        /// <summary>The same with a table of one tool: zh -> { en, ja, ko }.</summary>
+        public static string T(Dictionary<string, string[]> table, string zh)
+        {
+            if(zh == null) return null;
+            Language lang = Current;
+            string[] row;
+            if(lang == Language.ChineseTraditional || !table.TryGetValue(zh, out row)) return zh;
+            return row[lang == Language.Japanese ? 1 : lang == Language.Korean ? 2 : 0];
+        }
+
         public static string[] TA(string[] zh)
         {
             if(zh == null) return null;

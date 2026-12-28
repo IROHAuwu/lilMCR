@@ -12,18 +12,7 @@ namespace lilMCR.EyeAOCap
     /// </summary>
     internal static class EyeCapText
     {
-        public static string T(string zh)
-        {
-            if (zh == null) return null;
-            var lang = ML.Current;
-            if (lang == ML.Language.ChineseTraditional || !Table.TryGetValue(zh, out var row)) return zh;
-            switch (lang)
-            {
-                case ML.Language.Japanese: return row[1];
-                case ML.Language.Korean: return row[2];
-                default: return row[0];
-            }
-        }
+        public static string T(string zh) { return ML.T(Table, zh); }
 
         public static string F(string zh, params object[] args) { return string.Format(T(zh), args); }
 
