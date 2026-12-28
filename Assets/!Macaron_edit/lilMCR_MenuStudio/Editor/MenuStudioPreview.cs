@@ -249,7 +249,7 @@ namespace lilMCR.MenuStudio
                     if (item == null) continue;
                     Transform root = CopiedAvatar(item.transform, built, best);
                     if (root == null) continue;
-                    var t = Counterpart(root, item.transform, built.transform);
+                    var t = MacaronCore.Counterpart(root, item.transform, built.transform);
                     if (t == null) continue;
                     var src = item.GetComponents<ModularAvatarMenuItem>();
                     var dst = t.GetComponents<ModularAvatarMenuItem>();
@@ -269,7 +269,7 @@ namespace lilMCR.MenuStudio
                     if (entry.target == null || entry.restoreOn == null) continue;
                     Transform root = CopiedAvatar(entry.target, built, best);
                     if (root == null) continue;
-                    var t = Counterpart(root, entry.target, built.transform);
+                    var t = MacaronCore.Counterpart(root, entry.target, built.transform);
                     if (t != null)
                     {
                         try
@@ -385,35 +385,6 @@ namespace lilMCR.MenuStudio
                 }
             }
             list.Add(new SavedDrive { target = target, kind = kind, property = prop, value = value });
-        }
-
-        /// <summary>
-        /// The object of a build copy that t was copied to. Not by path: siblings may share a name, and a name may hold a '/'.
-        /// </summary>
-        static Transform Counterpart(Transform root, Transform t, Transform copy)
-        {
-            if (t == root) return copy;
-            var parent = t.parent != null ? Counterpart(root, t.parent, copy) : null;
-            if (parent == null) return null;
-            int nth = 0, nthUploaded = 0, same = 0;
-            bool passed = false;
-            foreach (Transform s in t.parent)
-            {
-                if (s.name != t.name) continue;
-                same++;
-                if (s == t) passed = true;
-                if (passed) continue;
-                nth++;
-                if (!s.CompareTag("EditorOnly")) nthUploaded++;
-            }
-            var found = new List<Transform>();
-            foreach (Transform s in parent) if (s.name == t.name) found.Add(s);
-            if (found.Count < same)   // NDMF has already deleted the EditorOnly ones
-            {
-                if (t.CompareTag("EditorOnly")) return null;
-                nth = nthUploaded;
-            }
-            return nth < found.Count ? found[nth] : null;
         }
 
         public static bool Active

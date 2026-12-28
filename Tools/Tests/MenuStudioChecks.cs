@@ -585,9 +585,8 @@ public static class MenuStudioChecks
                 Transform Copied(int i) => copy.GetComponentsInChildren<ModularAvatarMenuItem>(true)[i].transform;
                 if (stripped) UnityEngine.Object.DestroyImmediate(Copied(0).gameObject);
                 int skip = stripped ? 0 : 1;
-                foreach (var type in new[] { Preview, Find("lilMCR.EdgeFade.EdgeFadeWindow") })
-                    foreach (var (item, at) in new[] { (first, 0), (second, 1), (slash, 2) })
-                        Require((Transform)Call(type, "Counterpart", avatar.transform, item.transform, copy.transform) == Copied(at + skip), type.Name + ": wrong object for " + item.name + " " + at);
+                foreach (var (item, at) in new[] { (first, 0), (second, 1), (slash, 2) })
+                    Require(MacaronCore.Counterpart(avatar.transform, item.transform, copy.transform) == Copied(at + skip), "wrong object for " + item.name + " " + at);
                 Call(Preview, "RestoreOnBuild", copy);
                 string defaults = string.Join(",", copy.GetComponentsInChildren<ModularAvatarMenuItem>(true).Skip(skip).Select(i => i.isDefault));
                 Require(defaults == "True,False,False", "uploaded defaults: " + defaults);
