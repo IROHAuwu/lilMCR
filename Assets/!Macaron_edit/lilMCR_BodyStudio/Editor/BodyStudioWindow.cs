@@ -313,23 +313,7 @@ namespace lilMCR.BodyStudio
 
         private void OnDestroy()
         {
-            BodyStudioPreviewGPU.HeatmapStateChanged -= OnHeatmapStateChanged;
             BodyStudioPreviewGPU.SetHeatmapEnabled(false);
-            SceneView.duringSceneGui -= OnSceneGUI;
-            BodyStudioPosePreview.Stop();
-            BodyStudioPreviewState.SetInteractiveDrag(false);
-            pendingPreviewPush = false;
-            wasInteractiveDrag = false;
-            pendingMetrics = false;
-            nextMetricsTime = 0;
-            ReleaseHairPreviewPause();
-            BodyStudioPreviewState.ClearDraftOverride();
-            BodyStudioPreviewState.SetActiveStudio(null);
-            if (previewView != null)
-            {
-                previewView.Dispose();
-                previewView = null;
-            }
         }
 
         public override void SaveChanges()
