@@ -389,12 +389,6 @@ namespace liltoon_MCR.ColorChanger
 
         static readonly CCCategory[] HitCategory = { CCCategory.Outfit, CCCategory.Hair, CCCategory.EarTail, CCCategory.Lash, CCCategory.Brow, CCCategory.Eye, CCCategory.Skip };
 
-        public static CCCategory AutoCategory(CCSlot s, bool avatarTarget)
-        {
-            string why;
-            return AutoCategory(s, avatarTarget, out why);
-        }
-
         public static CCCategory AutoCategory(CCSlot s, bool avatarTarget, out string why)
         {
             why = "";

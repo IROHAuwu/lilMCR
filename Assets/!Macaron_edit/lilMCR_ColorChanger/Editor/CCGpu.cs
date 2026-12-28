@@ -18,16 +18,6 @@ namespace liltoon_MCR.ColorChanger
         public bool Empty { get { return tris.Count == 0; } }
         public bool Wraps { get { return wrapped.Count > 0; } }
 
-        public void Add(CCUvMesh other)
-        {
-            int baseIndex = uv.Count;
-            uv.AddRange(other.uv);
-            attrA.AddRange(other.attrA);
-            attrB.AddRange(other.attrB);
-            for(int i = 0; i < other.tris.Count; i++) tris.Add(other.tris[i] + baseIndex);
-            for(int i = 0; i < other.wrapped.Count; i++) wrapped.Add(other.wrapped[i] + baseIndex);
-        }
-
         // The wrapped copies come first: a triangle that really lies on a texel is drawn over them.
         public Mesh ToMesh(bool wrap = false)
         {
@@ -271,11 +261,6 @@ namespace liltoon_MCR.ColorChanger
             return new Vector2Int(w, h);
         }
 
-        public static Texture2D Bake(RenderTexture rt, string name, bool hasAlpha)
-        {
-            return FinishBake(ReadBack(rt, false, true), rt, name, hasAlpha);
-        }
-
         public static Texture2D BakeAutoAlpha(RenderTexture rt, string name)
         {
             Texture2D tex = ReadBack(rt, false, true);
@@ -336,13 +321,6 @@ namespace liltoon_MCR.ColorChanger
                 if(readable != null) readable.boolValue = false;
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
-        }
-
-        public static bool HasAlpha(Texture2D tex)
-        {
-            Color[] px = tex.GetPixels(tex.mipmapCount > 2 ? 2 : 0);
-            for(int i = 0; i < px.Length; i++) if(px[i].a < 0.99f) return true;
-            return false;
         }
     }
 }

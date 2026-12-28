@@ -262,20 +262,6 @@ namespace liltoon_MCR.ColorChanger
             new CCPalette("白水花", "白底軟色", "#F4FAFA", "#BFE5E4", "#F3D0C6", "#36706B"),
         };
 
-        public static readonly string[] HairPresetNames = { "黑", "深棕", "栗色", "金棕", "金", "白金", "銀", "灰", "粉", "紫", "藍", "水藍", "綠", "紅", "橘", "酒紅" };
-        public static readonly string[] HairPresetHex =
-        {
-            "#1E1B22", "#3B2A24", "#6A3E2A", "#A0703F", "#E3C27A", "#EDE6D6", "#C9CCD6", "#8A8C96",
-            "#F2A7C3", "#9B7FD2", "#5E86D6", "#8FD3E8", "#6FB58A", "#C0393B", "#E88A4A", "#6B1F33",
-        };
-
-        public static Color HairPreset(int i)
-        {
-            Color c;
-            ColorUtility.TryParseHtmlString(HairPresetHex[i], out c);
-            return c;
-        }
-
         public static Color Lch(float l, float c, float h) { return CCMath.LchToSrgb(Mathf.Clamp01(l), Mathf.Max(0f, c), Mathf.Repeat(h, 360f)); }
 
         // ---------------------------------------------------------------- scheme rules

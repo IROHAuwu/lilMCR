@@ -76,8 +76,6 @@ namespace liltoon_MCR.ColorChanger
             return Mathf.Repeat(b - a + 180f, 360f) - 180f;
         }
 
-        public static float Distance(Vector3 a, Vector3 b) { return (a - b).magnitude; }
-
         public static float NeutralChromaLimit(float lightness)
         {
             float dark = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.18f, 0.30f, lightness));
@@ -133,8 +131,6 @@ namespace liltoon_MCR.ColorChanger
             float k = lref / CCMath.Floor(L);
             return new Vector3(sigma * Mathf.Log(L + 0.05f), lab.y * k, lab.z * k);
         }
-
-        public float Dist2(Vector3 a, Vector3 b) { return (Embed(a) - Embed(b)).sqrMagnitude; }
 
         public Vector4 ShaderParams { get { return new Vector4(shade ? 1f : 0f, lref, sigma, 0f); } }
 

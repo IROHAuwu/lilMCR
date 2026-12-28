@@ -7,7 +7,7 @@ namespace liltoon_MCR.ColorChanger
 {
     public static class CCUI
     {
-        static GUIStyle cardTitle, cardSub, chip, chipOn, seg, dropTitle, dropSub, statusStyle, swatchLabel, ticketTick;
+        static GUIStyle cardTitle, cardSub, chip, chipOn, dropTitle, dropSub, statusStyle, ticketTick;
         // Palette names: [selected, too long for the ticket].
         static readonly GUIStyle[,] ticketName = new GUIStyle[2, 2];
         static readonly GUIContent measured = new GUIContent();
@@ -27,13 +27,10 @@ namespace liltoon_MCR.ColorChanger
             cardSub.normal.textColor = Muted;
             chip = new GUIStyle(EditorStyles.miniButton) { fixedHeight = 20f, padding = new RectOffset(8, 8, 2, 2), margin = new RectOffset(2, 2, 2, 2) };
             chipOn = new GUIStyle(chip) { fontStyle = FontStyle.Bold };
-            seg = new GUIStyle(EditorStyles.miniButtonMid) { fixedHeight = 24f, fontSize = 11 };
             dropTitle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 14, alignment = TextAnchor.MiddleCenter, wordWrap = true };
             dropSub = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
             dropSub.normal.textColor = Muted;
             statusStyle = new GUIStyle(EditorStyles.miniLabel) { richText = true, wordWrap = true };
-            swatchLabel = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter };
-            swatchLabel.normal.textColor = Muted;
             ticketTick = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 10 };
             ticketTick.normal.textColor = new Color(0.2f, 0.2f, 0.25f);
             for(int bold = 0; bold < 2; bold++)
@@ -353,33 +350,9 @@ namespace liltoon_MCR.ColorChanger
             GUILayout.Space(4f);
         }
 
-        public static void Swatches(IList<Color> colors, Color current, Action<Color> set, IList<string> tips = null, float size = 22f)
-        {
-            if(colors == null || colors.Count == 0) return;
-            Rect row = GUILayoutUtility.GetRect(10f, size + 4f, GUILayout.ExpandWidth(true));
-            float step = Mathf.Min(size + 6f, row.width / colors.Count);
-            for(int i = 0; i < colors.Count; i++)
-            {
-                Rect r = new Rect(row.x + step * i + 2f, row.y + 2f, step - 4f, size);
-                bool sel = ColorClose(colors[i], current);
-                if(sel) RoundRect(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), MacaronGUI.Accent, 7f);
-                RoundRect(r, colors[i], 5f);
-                RoundRect(r, CardBorder, 5f, 1f);
-                EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
-                string tip = tips != null && i < tips.Count ? tips[i] : CCMath.Hex(colors[i]);
-                if(GUI.Button(r, new GUIContent("", tip), GUIStyle.none)) { set(colors[i]); GUI.changed = true; }
-            }
-        }
-
         static bool ColorClose(Color a, Color b)
         {
             return Mathf.Abs(a.r - b.r) < 0.004f && Mathf.Abs(a.g - b.g) < 0.004f && Mathf.Abs(a.b - b.b) < 0.004f;
-        }
-
-        public static void RowLabel(string label, float width = 92f)
-        {
-            Init();
-            GUILayout.Label(label, cardSub, GUILayout.Width(width), GUILayout.Height(22f));
         }
 
         public static bool LabeledSwitch(string label, bool on, string tooltip = null)
@@ -391,13 +364,6 @@ namespace liltoon_MCR.ColorChanger
                 GUILayout.Label(new GUIContent(label, tooltip), GUILayout.Height(20f));
             }
             return on;
-        }
-
-        public static Color ColorBox(Color c, float width = 0f)
-        {
-            return width > 0f
-                ? EditorGUILayout.ColorField(GUIContent.none, c, true, false, false, GUILayout.Width(width), GUILayout.Height(22f))
-                : EditorGUILayout.ColorField(GUIContent.none, c, true, false, false, GUILayout.Height(22f));
         }
 
         public static GameObject DropZone(string title, string subtitle)

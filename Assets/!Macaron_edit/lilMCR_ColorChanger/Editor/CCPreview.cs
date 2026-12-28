@@ -42,8 +42,6 @@ namespace liltoon_MCR.ColorChanger
             });
         }
 
-        public static bool Suspended { get { return suspended; } }
-
         internal static CCSession.Result Current { get { return current; } }
 
         static void FixStrays(bool outsideOnly)

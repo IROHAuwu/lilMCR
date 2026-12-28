@@ -146,8 +146,6 @@ namespace liltoon_MCR.ColorChanger
         public bool FoundHair { get { return hairJobs.Any(j => j.category == CCCategory.Hair || j.category == CCCategory.EarTail); } }
         public bool HasEarTail { get { return hairJobs.Any(j => j.slots.Any(s => Category(s.material) == CCCategory.EarTail)); } }
         public bool HasEyes { get { return eyeJobs.Count > 0; } }
-        public bool HasLash { get { return hairJobs.Any(j => j.category == CCCategory.Lash); } }
-        public bool HasBrow { get { return hairJobs.Any(j => j.category == CCCategory.Brow); } }
         public bool OddEyeSupported { get { return eyeJobs.All(j => j.oddSupported); } }
 
         const int AttrSize = 1024;
