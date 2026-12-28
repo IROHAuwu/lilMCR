@@ -113,7 +113,6 @@ namespace liltoon_MCR
             public bool TargetSigned;
             public int DuplicateCount = 1;
             public bool Optimized;
-            public bool Skipped;
             public string Reason;
 
         }
@@ -381,7 +380,6 @@ namespace liltoon_MCR
 
                 if(spec.ValueType == VRCExpressionParameters.ValueType.Bool)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Bool (1 bit)";
                     continue;
                 }
@@ -389,25 +387,21 @@ namespace liltoon_MCR
                 // Shared redlines
                 if(isUserExcluded != null && isUserExcluded(spec.Name, spec.ValueType))
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Excluded / Built-in / VRCFT / FaceEmo";
                     continue;
                 }
                 if(HasTrackASkipPrefix(spec.Name))
                 {
-                    dec.Skipped = true;
                     dec.Reason = "OSC / VRCFury / System prefix";
                     continue;
                 }
                 if(IsInHardSkip(spec.Name, hardSkipNames, hardSkipPrefixes))
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Avatar Dynamics / Native FaceTracking";
                     continue;
                 }
                 if(spec.HasCustomLerp)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Custom Lerp Duration";
                     continue;
                 }
@@ -415,25 +409,21 @@ namespace liltoon_MCR
                 ParamObservation obs;
                 if(observations == null || !observations.TryGetValue(spec.Name, out obs) || obs == null)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "No static writer (possible OSC / external)";
                     continue;
                 }
                 if(!obs.HasStaticWriter)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "No static writer (possible OSC / external)";
                     continue;
                 }
                 if(obs.HasDynamicWriter)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Dynamic driver (Add / Random / Copy)";
                     continue;
                 }
                 if(obs.HasTypeConflict)
                 {
-                    dec.Skipped = true;
                     dec.Reason = "Animator type conflict";
                     continue;
                 }
@@ -442,37 +432,31 @@ namespace liltoon_MCR
                 {
                     if(options.ExcludeInts)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Excluded Int";
                         continue;
                     }
                     if(spec.OriginalBitWidth > 8)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Custom wide bitWidth (> 8)";
                         continue;
                     }
                     if(spec.OriginalSigned || obs.HasNegativeEvidence)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Signed / negative Int";
                         continue;
                     }
                     if(obs.HasPuppetIntBinding)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Puppet subParameter Int";
                         continue;
                     }
                     if(obs.HasAutoValueMenuItem)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "MA automaticValue Int";
                         continue;
                     }
                     if(obs.HasNonIntegerIntEvidence || obs.HasOutOfByteIntEvidence || obs.ObservedIntMax > 255)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Non-integer or > 255 Int";
                         continue;
                     }
@@ -488,7 +472,6 @@ namespace liltoon_MCR
                     }
                     else
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Already minimal Int [0.." + obs.ObservedIntMax + "]";
                     }
                 }
@@ -496,7 +479,6 @@ namespace liltoon_MCR
                 {
                     if(options.ExcludeFloats || !options.OptimizeFloatBitWidth)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Float optimization disabled";
                         continue;
                     }
@@ -509,13 +491,11 @@ namespace liltoon_MCR
                     if(!isLilMcrDefault7b
                         && (spec.RawBitWidth != VrcParamApi.DefaultNumericBitWidth || spec.OriginalBitWidth != VrcParamApi.DefaultNumericBitWidth))
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Manual Float bitWidth (" + spec.OriginalBitWidth + "b)";
                         continue;
                     }
                     if(obs.HasOverOneFloatEvidence)
                     {
-                        dec.Skipped = true;
                         dec.Reason = "Float > 1.0 observed";
                         continue;
                     }
@@ -528,7 +508,6 @@ namespace liltoon_MCR
             {
                 for(int i = 0; i < floatCandidates.Count; i++)
                 {
-                    floatCandidates[i].Decision.Skipped = true;
                     floatCandidates[i].Decision.Reason = "Within budget after lossless Int reduction";
                 }
                 plan.AfterNativeBits = currentCost;
@@ -644,7 +623,6 @@ namespace liltoon_MCR
                 }
                 else
                 {
-                    fc.Decision.Skipped = true;
                     int effectiveMinAllowed = fc.Decision.TargetSigned ? signedFloatFloor : userMinFloat;
                     if(currentCost <= limit) fc.Decision.Reason = "Within budget (kept " + fc.Spec.OriginalBitWidth + "b)";
                     else if(fc.Spec.OriginalBitWidth <= effectiveMinAllowed) fc.Decision.Reason = "At minimum Float bitWidth (" + fc.Spec.OriginalBitWidth + "b)";
