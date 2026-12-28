@@ -1871,6 +1871,12 @@ float2 MCR_RayFinalize(float3 sums, float weight)
 //   The cosine-weighted visibility is raised to a power before it becomes occlusion: the raw value of a mostly open
 //   surface stays close to 1 and would read as a faint veil, the power gives creases and overlaps their usual depth.
 
+// Set by the sync when Wide Amount is 0 and not animated (MacaronCore.Look.cs): the wide kernels take half of FXC's time.
+#if defined(_MCR_GTAO_NO_WIDE)
+    #define MCR_GTAO_WIDE_AMOUNT 0.0
+#else
+    #define MCR_GTAO_WIDE_AMOUNT _MCR_GTAOWideAmount
+#endif
 #define MCR_GTAO_MAX_SLICES 12
 #define MCR_GTAO_MAX_STEPS 16
 #define MCR_HALF_PI 1.57079632679
@@ -1956,9 +1962,9 @@ bool MCR_GTAOTraceBand(bool skipFade, bool regular, MCRSurface s, MCRDepthInfo d
     float wideScale = reach / max(wideReach, reach);
     // At full wide strength the inner pass uses the outer fade. Keep the original
     // inner radius boundary for the tint transition, even when the weight extends beyond it.
-    float innerFadeScale = !useOuterFade && _MCR_GTAOWideAmount >= 1.0 ? wideScale : 1.0;
+    float innerFadeScale = !useOuterFade && MCR_GTAO_WIDE_AMOUNT >= 1.0 ? wideScale : 1.0;
     float invCount = rcp((float)max(count, 1));
-    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    float wideAmount = saturate(MCR_GTAO_WIDE_AMOUNT);
     float wideTintWeight = smoothstep(0.0, 0.01, wideAmount);
     float wideRatio = wideReach / reach;
     float invReachLen = rcp(max(reachLenPx, 0.5));
@@ -2071,7 +2077,7 @@ float MCR_GTAOHorizon(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     int inner = reachLenPx < 0.5 ? 0 : min(steps, (int)max(1.0, floor(reachLenPx)));
     // A single fade is enough at both endpoints. At full strength the outer
     // envelope dominates because its normalized radius never exceeds the inner one.
-    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    float wideAmount = saturate(MCR_GTAO_WIDE_AMOUNT);
     bool inside;
     [branch]
     if(bandMode == MCR_BAND_BLEND || (bandMode == MCR_BAND_DYNAMIC && wideAmount > 0.0 && wideAmount < 1.0))
@@ -2113,7 +2119,7 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     float reachScale = reach / max(_MCR_GTAOReach, MCR_TINY);
     float wideReach = max(_MCR_GTAOWideReach * reachScale, reach);
     float wideSteps = 0.0;
-    if(bandMode != MCR_BAND_INNER && _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05)
+    if(bandMode != MCR_BAND_INNER && MCR_GTAO_WIDE_AMOUNT > 0.0 && wideReach > reach * 1.05)
     {
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
@@ -2228,9 +2234,9 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     // Positive Wide amounts still affect the inner fade even with zero wide steps.
     [branch] if(!di.depthFlipY && LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
     {
-        [branch] if(_MCR_GTAOWideAmount <= 0.0)
+        [branch] if(MCR_GTAO_WIDE_AMOUNT <= 0.0)
             result = MCR_GTAOKernel(MCR_BAND_INNER, true, s, di, reach, weight, qualityDrop);
-        else if(_MCR_GTAOWideAmount < 1.0)
+        else if(MCR_GTAO_WIDE_AMOUNT < 1.0)
             result = MCR_GTAOKernel(MCR_BAND_BLEND, true, s, di, reach, weight, qualityDrop);
         else
             result = MCR_GTAOKernel(MCR_BAND_FULL, true, s, di, reach, weight, qualityDrop);
@@ -3697,8 +3703,8 @@ void Macaron_Apply(inout lilFragData fd)
         float reachPx = gtaoReach * di.focalPx / s.viewDepth;
         float wideRatio = _MCR_GTAOWideReach / max(_MCR_GTAOReach, MCR_TINY);
         float pixelFade = MCR_SubPixelFade(reachPx);
-        if(_MCR_GTAOWideAmount > 0.0 && wideRatio > 1.05)
-            pixelFade = max(pixelFade, saturate(_MCR_GTAOWideAmount) * MCR_SubPixelFade(reachPx * wideRatio));
+        if(MCR_GTAO_WIDE_AMOUNT > 0.0 && wideRatio > 1.05)
+            pixelFade = max(pixelFade, saturate(MCR_GTAO_WIDE_AMOUNT) * MCR_SubPixelFade(reachPx * wideRatio));
         float gtaoWeight = pixelFade * occMask;
         [branch]
         if(gtaoWeight > 0.0)

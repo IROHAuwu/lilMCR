@@ -919,7 +919,7 @@ namespace liltoon_MCR
         }
 
         // One bit per group of switches, so one scan of the clips can answer for all of them. The looks follow, in the order of MacaronLook.
-        private const int AnimDepth = 1, AnimIndent = 2, AnimOcc = 4, AnimSkin = 8, AnimLookShift = 4, AnimGroups = 10;
+        private const int AnimDepth = 1, AnimIndent = 2, AnimOcc = 4, AnimSkin = 8, AnimLookShift = 4, AnimGroups = 11;
         private const int AnimLooks = ((1 << AnimGroups) - 1) & ~((1 << AnimLookShift) - 1);
 
         private static int AnimatedGroupOf(string propName)

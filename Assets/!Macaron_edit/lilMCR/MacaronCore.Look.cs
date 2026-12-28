@@ -20,6 +20,8 @@ namespace liltoon_MCR
         PcssHalftone = 16,
         /// <summary>The light menu's "Lock to World". Off at rest on every material, so only builds use its keyword.</summary>
         ShadowLock = 32,
+        /// <summary>GTAO's Wide Amount is animated: the kernels with the wide band stay.</summary>
+        GtaoWide = 64,
     }
 
     // Offset Rim, halftone, droplets, shadow pattern and transmission: which materials can use them, and their keywords /
@@ -33,6 +35,8 @@ namespace liltoon_MCR
         public const string KeywordTransmission = "_LMP_TRANS_ON";
         public const string KeywordPcssHalftone = "_LMP_HALFTONE_ON";
         public const string KeywordShadowLock = "_MCR_SHADOW_LOCK_ON";
+        /// <summary>Set while GTAO's Wide Amount is 0: leaves the wide band out of the compiled shader.</summary>
+        public const string KeywordGtaoNoWide = "_MCR_GTAO_NO_WIDE";
 
         public const string PropRimMode = "_MCR_DepthRimMode";
         public const string PropRimGradient = "_MCR_OffsetRimGradient";
@@ -50,6 +54,7 @@ namespace liltoon_MCR
         public const string PropTransmissionMask = "_lilMCRPCSS_TransMask";
         public const string PropPcssHalftone = "_lilMCRPCSS_Halftone";
         public const string PropShadowLock = "_MCR_AdjShadowLock";
+        public const string PropGtaoWide = "_MCR_GTAOWideAmount";
         public const string PropPcssMode = "_lilMCRPCSS_Mode";
         private const string PropPcssDstBlend = "_lilMCRPCSS_DstBlend";
 
@@ -139,6 +144,14 @@ namespace liltoon_MCR
             return WantLook(m, PropDroplet, (keep & MacaronLook.Droplet) != 0, KeywordDroplet);
         }
 
+        // Only for materials that compile GTAO, so the other methods do not get a second, identical variant.
+        private static bool WantGtaoNoWide(Material m, MacaronLook keep)
+        {
+            return (keep & MacaronLook.GtaoWide) == 0 && m.HasProperty(PropGtaoWide) && m.GetFloat(PropGtaoWide) <= 0f
+                && !m.IsKeywordEnabled(KeywordNoDepthFx) && !m.IsKeywordEnabled(KeywordOccSSAO)
+                && !m.IsKeywordEnabled(KeywordOccRay) && !m.IsKeywordEnabled(KeywordOccSoft);
+        }
+
         // One rule for the check and the change: apply = false only reports whether something would change.
         private static bool SyncLook(Material m, MacaronLook keep, bool forBuildClone, bool apply)
         {
@@ -147,6 +160,8 @@ namespace liltoon_MCR
             // Materials that are edited, and families without the keyword, do not need the lock.
             bool hasLock = DeclaresKeyword(m, KeywordShadowLock);
             if(!forBuildClone || !hasLock) keep &= ~MacaronLook.ShadowLock;
+            bool hasNoWide = DeclaresKeyword(m, KeywordGtaoNoWide);
+            if(!hasNoWide) keep &= ~MacaronLook.GtaoWide;
             keep |= stored;
             if(forBuildClone)
             {
@@ -173,6 +188,7 @@ namespace liltoon_MCR
             changed |= SetKeyword(m, KeywordTransmission, trans, apply);
             changed |= SetKeyword(m, KeywordPcssHalftone, pcssHalftone, apply);
             changed |= SetKeyword(m, KeywordShadowLock, hasLock && (keep & MacaronLook.ShadowLock) != 0, apply);
+            changed |= SetKeyword(m, KeywordGtaoNoWide, hasNoWide && WantGtaoNoWide(m, keep), apply);
 
             if(m.HasProperty(PropPcssDstBlend))
             {
@@ -281,6 +297,7 @@ namespace liltoon_MCR
                 case "material." + PropTransmission: return MacaronLook.Transmission;
                 case "material." + PropPcssHalftone: return MacaronLook.PcssHalftone;
                 case "material." + PropShadowLock: return MacaronLook.ShadowLock;
+                case "material." + PropGtaoWide: return MacaronLook.GtaoWide;
                 default: return MacaronLook.None;
             }
         }

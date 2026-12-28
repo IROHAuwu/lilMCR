@@ -758,6 +758,30 @@ public static class LookChecks
         Require(On(fur) == "" && Settled(fur) && fur.GetTag("MCR_KeepLook", false, "") == "", "Fur has no lock");
     }
 
+    // The GTAO variant without the wide band: only while Wide Amount is 0 at rest and in every animation.
+    static void NoWideBandOnlyAtZero()
+    {
+        foreach (string shader in new[] { Main, Pcss, "Macaron/lilToonLite", "Macaron/lilToonMulti", "Hidden/Macaron/Gem", "Hidden/Macaron/Refraction" })
+        {
+            Material m = New(shader);
+            Set(m, "_MCR_OccEnable", 1f);
+            Set(m, MacaronCore.PropOccMethod, 2f);
+            bool Narrow(Material k) => k.IsKeywordEnabled(MacaronCore.KeywordGtaoNoWide);
+            Require(Narrow(m) && Settled(m), shader + ": GTAO without Wide compiles the wide band");
+            Require(!Narrow(Set(new Material(m), MacaronCore.PropGtaoWide, 0.5f)), shader + ": Wide Amount has no effect");
+            var animated = new Material(m);
+            Require(MacaronCore.NeedsBuildMaterialSync(animated, false, false, false, false, MacaronLook.GtaoWide), shader + ": the animated amount is not noticed");
+            MacaronCore.SyncShaderKeywordsForBuild(animated, false, false, false, false, MacaronLook.GtaoWide);
+            var later = new Material(animated);
+            MacaronCore.SyncShaderKeywordsForBuild(later, false, false);
+            Require(!Narrow(animated) && !Narrow(later), shader + ": an animated Wide Amount lost its code");
+        }
+        Material ssao = New(Main);
+        Set(ssao, "_MCR_OccEnable", 1f);
+        Set(ssao, MacaronCore.PropOccMethod, 0f);
+        Require(!ssao.IsKeywordEnabled(MacaronCore.KeywordGtaoNoWide), "SSAO has a second variant");
+    }
+
     static void AnimatedSwitches()
     {
         var root = new GameObject("LookCheckAvatar");
@@ -1447,7 +1471,7 @@ public static class LookChecks
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
                 ShadowPassesKnowTheFog, BlackLightLeavesOutFur,
                 PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight, PcssReachOfScaledAvatars, PcssScaleBuild,
-                BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
+                BuildClone, WorldLockOnlyWhereAnimated, NoWideBandOnlyAtZero, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)
