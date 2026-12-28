@@ -74,8 +74,7 @@ namespace lilMCR.MenuStudio
         {
             Component ovrComp;
             string nextText;
-            Texture2D nextIcon;
-            if (MSVrcFury.TryGetOverrideMenuSettings(avatar, out ovrComp, out nextText, out nextIcon))
+            if (MSVrcFury.TryGetOverrideMenuSettings(avatar, out ovrComp, out nextText))
             {
                 issues.Add(new MSIssue
                 {

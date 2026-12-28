@@ -57,7 +57,7 @@ namespace lilMCR.MenuStudio
         static FieldInfo s_moveFromPath, s_moveToPath;
         static FieldInfo s_reorderPath, s_reorderPos;
         static FieldInfo s_setIconPath, s_setIconTex;
-        static FieldInfo s_ovrNextText, s_ovrNextIcon;
+        static FieldInfo s_ovrNextText;
 
         public static bool Available
         {
@@ -171,7 +171,6 @@ namespace lilMCR.MenuStudio
                 if (s_overrideMenuSettingsType != null)
                 {
                     s_ovrNextText = s_overrideMenuSettingsType.GetField("nextText", Flags);
-                    s_ovrNextIcon = s_overrideMenuSettingsType.GetField("nextIcon", Flags);
                 }
             }
             catch
@@ -1799,11 +1798,10 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        public static bool TryGetOverrideMenuSettings(VRCAvatarDescriptor avatar, out Component comp, out string nextText, out Texture2D nextIcon)
+        public static bool TryGetOverrideMenuSettings(VRCAvatarDescriptor avatar, out Component comp, out string nextText)
         {
             comp = null;
             nextText = "";
-            nextIcon = null;
             EnsureInit();
             if (avatar == null || s_vrcFuryType == null || s_overrideMenuSettingsType == null) return false;
 
@@ -1818,7 +1816,6 @@ namespace lilMCR.MenuStudio
                     if (feat == null || feat.GetType() != s_overrideMenuSettingsType) continue;
                     comp = c;
                     nextText = GetString(s_ovrNextText, feat);
-                    nextIcon = s_ovrNextIcon != null ? ReadGuid<Texture2D>(s_ovrNextIcon.GetValue(feat)) : null;
                     return true;
                 }
             }
