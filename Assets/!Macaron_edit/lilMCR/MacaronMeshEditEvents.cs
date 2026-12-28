@@ -37,18 +37,6 @@ namespace liltoon_MCR
         /// <summary>True when SourceRenderer's sharedMesh was replaced by NewMesh.</summary>
         public bool SourceMeshChanged;
 
-        /// <summary>True on Detach when selected triangles were also removed from SourceRenderer.</summary>
-        public bool RemovedFromSource;
-
-        /// <summary>True on DetachIndependent (copied skeleton + MA Merge Armature).</summary>
-        public bool IsIndependentDetach;
-
-        /// <summary>True on FlipNormals double-sided mode.</summary>
-        public bool IsDoubleSided;
-
-        /// <summary>True on FlipUpsideDown 180-degree rotation.</summary>
-        public bool IsUpsideDown;
-
         /// <summary>Triangle count of EditedSlot on PreviousMesh before the edit (-1 when N/A).</summary>
         public int PreviousSlotTriCount = -1;
 
@@ -72,12 +60,6 @@ namespace liltoon_MCR
         /// Null when SourceMeshChanged is false or on Restore (use RemapVertex / RemapVertexCandidates).
         /// </summary>
         public IReadOnlyList<int>[] OldToNewVertices;
-
-        /// <summary>
-        /// Per-old-vertex mapping to CreatedMesh: oldVertIndex -&gt; createdVertIndex (or -1).
-        /// Null when CreatedRenderer is null.
-        /// </summary>
-        public int[] OldToCreatedVertices;
 
         // Lazily cached geometry-matching lookup tables (shared across all listeners during one event dispatch).
         private Vector3[] _prevVerts;

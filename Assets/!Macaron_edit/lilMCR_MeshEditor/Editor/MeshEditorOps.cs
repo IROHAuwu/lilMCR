@@ -469,14 +469,11 @@ namespace liltoon_MCR.MeshEditor
                 CreatedMesh = detMesh,
                 EditedSlot = slot,
                 SourceMeshChanged = removeFromOriginal,
-                RemovedFromSource = removeFromOriginal,
-                IsIndependentDetach = false,
                 PreviousSlotTriCount = selectedTris.Length,
                 NewSlotTriCount = removeFromOriginal ? remSlotTriCount : selectedTris.Length,
                 OldToNewTriangles = oldToNew,
                 OldToCreatedTriangles = oldToCreatedTris,
                 OldToNewVertices = oldToNewVerts,
-                OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, detVerts),
             });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
@@ -557,7 +554,6 @@ namespace liltoon_MCR.MeshEditor
                 NewMesh = newMesh,
                 EditedSlot = slot,
                 SourceMeshChanged = true,
-                IsDoubleSided = keepFrontDoubleSided,
                 PreviousSlotTriCount = selectedTris.Length,
                 NewSlotTriCount = newSlotTriCount,
                 OldToNewTriangles = oldToNew,
@@ -653,7 +649,6 @@ namespace liltoon_MCR.MeshEditor
                 NewMesh = flipped,
                 EditedSlot = slot,
                 SourceMeshChanged = true,
-                IsUpsideDown = true,
                 PreviousSlotTriCount = selectedTris.Length,
                 NewSlotTriCount = newSlotTriCount,
                 OldToNewTriangles = oldToNew,
@@ -860,14 +855,11 @@ namespace liltoon_MCR.MeshEditor
                 CreatedMesh = detMesh,
                 EditedSlot = slot,
                 SourceMeshChanged = removeFromOriginal,
-                RemovedFromSource = removeFromOriginal,
-                IsIndependentDetach = true,
                 PreviousSlotTriCount = selectedTris.Length,
                 NewSlotTriCount = removeFromOriginal ? remSlotTriCount : selectedTris.Length,
                 OldToNewTriangles = oldToNew,
                 OldToCreatedTriangles = oldToCreatedTris,
                 OldToNewVertices = oldToNewVerts,
-                OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, detVerts),
             });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
@@ -1160,7 +1152,6 @@ namespace liltoon_MCR.MeshEditor
                     PreviousSlotTriCount = selectedTris.Length,
                     NewSlotTriCount = selectedTris.Length,
                     OldToCreatedTriangles = oldToCreatedTris,
-                    OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, mirVerts),
                 });
                 Undo.CollapseUndoOperations(group);
                 MeshAssetJanitor.AfterOperation();
@@ -2531,19 +2522,6 @@ namespace liltoon_MCR.MeshEditor
                 {
                     list.Add(newIdx);
                 }
-            }
-            return map;
-        }
-
-        private static int[] BuildOldToCreatedVertices(int srcVertCount, List<EmittedVert> createdVerts)
-        {
-            if (srcVertCount <= 0 || createdVerts == null) return null;
-            int[] map = CreateFilledIntArray(srcVertCount, -1);
-            for (int newIdx = 0; newIdx < createdVerts.Count; newIdx++)
-            {
-                int oldIdx = createdVerts[newIdx].SourceVertIndex;
-                if ((uint)oldIdx < (uint)srcVertCount && map[oldIdx] < 0)
-                    map[oldIdx] = newIdx;
             }
             return map;
         }
