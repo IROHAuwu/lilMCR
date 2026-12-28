@@ -2493,7 +2493,7 @@ namespace lilMCR.BodyStudio
             void RecordBinding(Transform basis, EditorCurveBinding b)
             {
                 Type bt = b.type;
-                if (bt == null || bt == typeof(Transform) || bt == typeof(GameObject) || bt == typeof(SkinnedMeshRenderer))
+                if (bt == null || bt == typeof(Transform) || bt == typeof(GameObject) || bt == typeof(SkinnedMeshRenderer) || bt == typeof(Animator))
                     return;
 
                 bool isConstraintBind = ClassifyConstraint(bt) != ConstraintKind.None
