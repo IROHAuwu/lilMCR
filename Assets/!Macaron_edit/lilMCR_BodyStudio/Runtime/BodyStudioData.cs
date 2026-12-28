@@ -805,13 +805,11 @@ namespace lilMCR.BodyStudio
         public readonly Dictionary<Transform, Matrix4x4> PostWorldMatrices = new Dictionary<Transform, Matrix4x4>();
         public readonly Dictionary<Transform, Vector3> AppliedScaleMultipliers = new Dictionary<Transform, Vector3>();
         public readonly Dictionary<Transform, Vector3> IsolatedBoneScales = new Dictionary<Transform, Vector3>();
-        public readonly Dictionary<Transform, Quaternion> ObliqueScaleRotations = new Dictionary<Transform, Quaternion>();
         public readonly Dictionary<Transform, Matrix4x4> PropWorldNoFloor = new Dictionary<Transform, Matrix4x4>();
         public readonly Dictionary<Transform, Transform> MergedTargetByDup = new Dictionary<Transform, Transform>();
         public object SyncedConstraintState;
         public bool PostFloorConstraintsSynced;
         public float FloorDeltaY;
-        public float DeformedFootY;
         public bool FloorAdjusted;
     }
 
@@ -845,8 +843,6 @@ namespace lilMCR.BodyStudio
         public SkinnedMeshRenderer TargetRenderer;
         public string BlendShapeName;
         public int PresetIndex;
-        public int ModifiedVertexCount;
-        public bool UsedFallback;
     }
 
     /// <summary>

@@ -1185,15 +1185,10 @@ namespace lilToon
 
         protected override void ReplaceToCustomShaders()
         {
-            ApplyFamilyToShaderManagerCore(TargetShaderFamily, FallbackShaderFamily, null, this);
+            ApplyFamilyToShaderManager(TargetShaderFamily, FallbackShaderFamily, this);
         }
 
-        protected static void ApplyFamilyToShaderManager(string family, string fallbackFamily, bool canCacheMissing)
-        {
-            ApplyFamilyToShaderManagerCore(family, fallbackFamily, canCacheMissing, null);
-        }
-
-        private static void ApplyFamilyToShaderManagerCore(string family, string fallbackFamily, bool? canCacheMissingOverride, MacaronInspector owner)
+        private static void ApplyFamilyToShaderManager(string family, string fallbackFamily, MacaronInspector owner)
         {
             if(string.IsNullOrEmpty(family)) family = shaderName;
             Shader[] c;
@@ -1209,7 +1204,7 @@ namespace lilToon
                 shaderAttempted[family] = attempted;
             }
             bool hasFallback = !string.IsNullOrEmpty(fallbackFamily) && !string.Equals(fallbackFamily, family, StringComparison.Ordinal);
-            bool? canCacheMissing = canCacheMissingOverride;
+            bool? canCacheMissing = null;
             Shader[] s = c;
             bool usingScratch = false;
             for(int i = 0; i < ShaderFormats.Length; i++)
@@ -1220,7 +1215,7 @@ namespace lilToon
                     if(c[i] == null)
                     {
                         if(!canCacheMissing.HasValue)
-                            canCacheMissing = owner != null ? owner.CanCacheMissingShaders : true;
+                            canCacheMissing = owner.CanCacheMissingShaders;
                         if(canCacheMissing.Value) attempted[i] = true;
                     }
                 }

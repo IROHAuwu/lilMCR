@@ -20,7 +20,6 @@ namespace liltoon_MCR
         public const string ConvertedMaterialsDir = "Assets/lilMCR/ConvertedMaterials";
         public const string LegacyConvertedMaterialsDir = "Assets/liltoon_MCR_ConvertedMaterials";
         public const string GeneratedDir = "Assets/lilMCR/Generated";
-        public const string LegacyGeneratedDir = "Assets/liltoon_MCR_Generated";
         public const string ConvertedSuffix = "_MCR";
         public const string DepthSourceName = MacaronContainer.LegacyDepthSourceName;   // legacy constant; new code uses MacaronContainer.DepthSourceName
         public const string MenuRoot = "Macaron/";
