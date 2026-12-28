@@ -1714,7 +1714,6 @@ namespace liltoon_MCR
             private readonly GameObject avatar;
             private readonly Func<UnityEngine.Object, bool> isTemporary;
             private readonly Action<UnityEngine.Object> saveAsset;
-            private readonly Dictionary<AnimationClip, AnimationClip> globalClipMap = new Dictionary<AnimationClip, AnimationClip>();
             private readonly Dictionary<AnimationClip, AnimationClip> rootClipMap = new Dictionary<AnimationClip, AnimationClip>();
             private readonly Dictionary<(AnimationClip, Transform), AnimationClip> scopedClipMap = new Dictionary<(AnimationClip, Transform), AnimationClip>();
 
@@ -1726,19 +1725,6 @@ namespace liltoon_MCR
                 this.avatar = avatar;
                 this.isTemporary = isTemporary ?? (o => o == null || !EditorUtility.IsPersistent(o));
                 this.saveAsset = saveAsset;
-            }
-
-            public AnimationClip GetWritableClip(AnimationClip clip)
-            {
-                if(clip == null) return null;
-                AnimationClip existing;
-                if(globalClipMap.TryGetValue(clip, out existing)) return existing;
-                AnimationClip clone = UnityEngine.Object.Instantiate(clip);
-                clone.name = clip.name;
-                if(saveAsset != null) saveAsset(clone);
-                if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, clone);
-                globalClipMap[clip] = clone;
-                return clone;
             }
 
             public AnimationClip GetWritableClip(AnimationClip clip, Transform pathRoot)
@@ -1773,16 +1759,13 @@ namespace liltoon_MCR
             public void CommitRebindings()
             {
                 if(avatar == null) return;
-                // Scoped rebindings MUST run before rootClipMap/globalClipMap so child Animator / MA MergeAnimator
-                // controllers receive their own pathRoot-specific clone, rootClipMap only rebinds root-scoped
-                // Animators / MergeAnimators without touching unselected child Animators, and globalClipMap
-                // preserves avatar-wide rebinding for legacy 1-arg callers.
+                // Scoped rebindings MUST run before rootClipMap so child Animator / MA MergeAnimator
+                // controllers receive their own pathRoot-specific clone; rootClipMap only rebinds root-scoped
+                // Animators / MergeAnimators without touching unselected child Animators.
                 if(scopedClipMap.Count > 0)
                     RebindScopedAvatarClips(avatar, scopedClipMap, isTemporary, saveAsset);
                 if(rootClipMap.Count > 0)
-                    RebindAvatarClips(avatar, rootClipMap, isTemporary, saveAsset, rootScopeOnly: true);
-                if(globalClipMap.Count > 0)
-                    RebindAvatarClips(avatar, globalClipMap, isTemporary, saveAsset, rootScopeOnly: false);
+                    RebindAvatarClips(avatar, rootClipMap, isTemporary, saveAsset);
             }
         }
 
@@ -1878,12 +1861,12 @@ namespace liltoon_MCR
             return int.TryParse(num, out slotIndex) && slotIndex >= 0;
         }
 
+        // Rebinds only what has the avatar itself as path root.
         public static void RebindAvatarClips(
             GameObject avatar,
             Dictionary<AnimationClip, AnimationClip> clipMap,
             Func<UnityEngine.Object, bool> isTemporary,
-            Action<UnityEngine.Object> saveAsset,
-            bool rootScopeOnly = false)
+            Action<UnityEngine.Object> saveAsset)
         {
             if(avatar == null || clipMap == null || clipMap.Count == 0) return;
             if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
@@ -1894,7 +1877,7 @@ namespace liltoon_MCR
             foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
             {
                 if(anim == null || anim.runtimeAnimatorController == null) continue;
-                if(rootScopeOnly && anim.transform != avatar.transform) continue;
+                if(anim.transform != avatar.transform) continue;
                 RuntimeAnimatorController rebound = RebindController(avatar, anim.runtimeAnimatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
                 if(rebound != null && rebound != anim.runtimeAnimatorController)
                     anim.runtimeAnimatorController = rebound;
@@ -1924,7 +1907,7 @@ namespace liltoon_MCR
                 foreach(Component merge in avatar.GetComponentsInChildren(mergeType, true))
                 {
                     if(merge == null) continue;
-                    if(rootScopeOnly && MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
+                    if(MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
                     var ctrl = (fAnim != null ? fAnim.GetValue(merge) : pAnim != null ? pAnim.GetValue(merge, null) : null) as RuntimeAnimatorController;
                     if(ctrl == null) continue;
                     RuntimeAnimatorController rebound = RebindController(avatar, ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
@@ -1938,7 +1921,7 @@ namespace liltoon_MCR
 
             foreach(Component merge in MacaronCore.MergeMotions(avatar))
             {
-                if(rootScopeOnly && MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
+                if(MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
                 RebindMergeMotion(merge, clipMap, saveAsset);
             }
         }
