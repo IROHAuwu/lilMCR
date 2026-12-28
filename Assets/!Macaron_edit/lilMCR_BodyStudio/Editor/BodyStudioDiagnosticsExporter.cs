@@ -1243,7 +1243,7 @@ namespace lilMCR.BodyStudio
             NameAnonymizer anonymizer)
         {
             BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
-                renderer, mesh, respectShapes, out Vector3[] restPos, out Vector3[] restNrm);
+                renderer, mesh, respectShapes, out Vector3[] restPos, out _);
             int vc = restPos.Length;
             if (vc == 0) return null;
 
@@ -1252,7 +1252,7 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, mesh, preWorld);
             BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, preWorld, out Matrix4x4 fbPre);
             if (preSkins != null)
-                BodyStudioMeshEval.EvaluateSkinned(restPos, restNrm, mesh, preSkins, fbPre, restWorldPos, null, preBlended);
+                BodyStudioMeshEval.EvaluateSkinned(restPos, mesh, preSkins, fbPre, restWorldPos, preBlended);
             else
             {
                 for (int v = 0; v < vc; v++)
@@ -1267,7 +1267,7 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, mesh, postWorld);
             BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fbPost);
             if (postSkins != null)
-                BodyStudioMeshEval.EvaluateSkinned(restPos, restNrm, mesh, postSkins, fbPost, postWorldPos, null, postBlended);
+                BodyStudioMeshEval.EvaluateSkinned(restPos, mesh, postSkins, fbPost, postWorldPos, postBlended);
             else
             {
                 for (int v = 0; v < vc; v++)

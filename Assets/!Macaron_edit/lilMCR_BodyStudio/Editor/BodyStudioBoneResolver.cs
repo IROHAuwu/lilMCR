@@ -3425,7 +3425,7 @@ namespace lilMCR.BodyStudio
                 Mesh m = BodyStudioClothingDetector.GetSharedMesh(r);
                 if (m == null || m.vertexCount == 0 || !m.isReadable) continue;
 
-                Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(r, m, true, preWorld, out _);
+                Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(r, m, true, preWorld);
                 int step = Mathf.Max(1, worldPos.Length / 15000);
                 for (int i = 0; i < worldPos.Length; i += step)
                 {

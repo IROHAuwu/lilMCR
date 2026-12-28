@@ -188,7 +188,6 @@ namespace lilMCR.BodyStudio
             public Renderer Renderer;
             public Mesh Mesh;
             public Vector3[] RestPos;
-            public Vector3[] RestNormals;
             public Vector3[] RestWorldPos;
             public int[] ActiveTris;
         }
@@ -198,7 +197,6 @@ namespace lilMCR.BodyStudio
             public BodyClothingTarget Target;
             public Mesh SourceMesh;
             public Vector3[] RestPos;
-            public Vector3[] RestNormals;
             public Vector3[] RestWorldPos;
             public int[] AllTris;
             public int[] NonCollapsedTris;
@@ -256,14 +254,14 @@ namespace lilMCR.BodyStudio
 
                 BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
                     target.Renderer, srcMesh, respectShapes,
-                    out Vector3[] restPos, out Vector3[] restNrm);
+                    out Vector3[] restPos, out _);
 
                 int vc = restPos.Length;
                 var restWorldPos = new Vector3[vc];
                 var preBlendedMats = new Matrix4x4[vc];
                 Matrix4x4[] preSkinMats = BodyStudioMeshEval.BuildSkinningMatrices(target.Renderer, srcMesh, preWorld);
                 BodyStudioMeshEval.ResolveBoneWorldMatrix(target.Renderer.transform, preWorld, out Matrix4x4 fallbackPre);
-                EvaluatePositions(restPos, restNrm, srcMesh, preSkinMats, in fallbackPre, restWorldPos, preBlendedMats);
+                EvaluatePositions(restPos, srcMesh, preSkinMats, in fallbackPre, restWorldPos, preBlendedMats);
 
                 var origClearance = new float[vc];
                 var origBodyAnchor = new BodySurfaceAnchor[vc];
@@ -277,7 +275,6 @@ namespace lilMCR.BodyStudio
                     Target = target,
                     SourceMesh = srcMesh,
                     RestPos = restPos,
-                    RestNormals = restNrm,
                     RestWorldPos = restWorldPos,
                     AllTris = allTris,
                     NonCollapsedTris = activeTris,
@@ -297,11 +294,11 @@ namespace lilMCR.BodyStudio
                 Renderer br = bodyRenderers[i];
                 Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
                 if (br == null || bm == null || bm.vertexCount == 0) continue;
-                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out Vector3[] bRestNrm);
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out _);
                 int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
                 if (bActiveTris.Length < 3) continue;
-                Vector3[] bRestWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, bRestNrm, preWorld, out _);
-                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestNormals = bRestNrm, RestWorldPos = bRestWorld, ActiveTris = bActiveTris });
+                Vector3[] bRestWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, preWorld);
+                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestWorldPos = bRestWorld, ActiveTris = bActiveTris });
             }
             return rest;
         }
@@ -365,7 +362,6 @@ namespace lilMCR.BodyStudio
 
         private static void EvaluatePositions(
             Vector3[] restPos,
-            Vector3[] restNrm,
             Mesh mesh,
             Matrix4x4[] skinMats,
             in Matrix4x4 fallback,
@@ -374,7 +370,7 @@ namespace lilMCR.BodyStudio
         {
             if (skinMats != null)
             {
-                BodyStudioMeshEval.EvaluateSkinned(restPos, restNrm, mesh, skinMats, fallback, worldPos, null, blendedMats);
+                BodyStudioMeshEval.EvaluateSkinned(restPos, mesh, skinMats, fallback, worldPos, blendedMats);
                 return;
             }
             for (int v = 0; v < restPos.Length; v++)
@@ -408,7 +404,7 @@ namespace lilMCR.BodyStudio
                 var postBlendedMats = new Matrix4x4[vc];
                 Matrix4x4[] skinMats = BodyStudioMeshEval.BuildSkinningMatrices(renderer, rt.SourceMesh, postWorld);
                 BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fallbackPost);
-                EvaluatePositions(rt.RestPos, rt.RestNormals, rt.SourceMesh, skinMats, in fallbackPost, postWorldPos, postBlendedMats);
+                EvaluatePositions(rt.RestPos, rt.SourceMesh, skinMats, in fallbackPost, postWorldPos, postBlendedMats);
 
                 ComputeAabb(postWorldPos, out Vector3 postMin, out Vector3 postMax);
                 prepared.Add(new PreparedTarget
@@ -444,7 +440,7 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < rest.Bodies.Count; i++)
             {
                 RestBody body = rest.Bodies[i];
-                Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(body.Renderer, body.Mesh, body.RestPos, body.RestNormals, postWorld, out _);
+                Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(body.Renderer, body.Mesh, body.RestPos, postWorld);
                 BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, body.ActiveTris);
                 if (bvh.TriangleCount == 0) continue;
                 bvh.AttachRestSurface(body.RestWorldPos);

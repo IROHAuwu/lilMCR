@@ -996,52 +996,42 @@ namespace lilMCR.BodyStudio
             Renderer renderer,
             Mesh mesh,
             bool respectActiveBlendShapes,
-            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices,
-            out Vector3[] worldNormals)
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices)
         {
-            ReadRestMeshWithBlendShapes(renderer, mesh, respectActiveBlendShapes, out Vector3[] localPos, out Vector3[] localNrm);
-            return EvaluateWorldPositionsFromRest(renderer, mesh, localPos, localNrm, boneWorldMatrices, out worldNormals);
+            ReadRestMeshWithBlendShapes(renderer, mesh, respectActiveBlendShapes, out Vector3[] localPos, out _);
+            return EvaluateWorldPositionsFromRest(renderer, mesh, localPos, boneWorldMatrices);
         }
 
         public static Vector3[] EvaluateWorldPositionsFromRest(
             Renderer renderer,
             Mesh mesh,
             Vector3[] localPos,
-            Vector3[] localNrm,
-            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices,
-            out Vector3[] worldNormals)
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices)
         {
             int vc = localPos.Length;
             var worldPos = new Vector3[vc];
-            worldNormals = new Vector3[vc];
 
             Matrix4x4[] skinMats = BuildSkinningMatrices(renderer, mesh, boneWorldMatrices);
             if (skinMats == null)
             {
                 ResolveBoneWorldMatrix(renderer.transform, boneWorldMatrices, out Matrix4x4 objToWorld);
-                Matrix4x4 normalMat = objToWorld.inverse.transpose;
                 for (int i = 0; i < vc; i++)
                 {
                     worldPos[i] = objToWorld.MultiplyPoint3x4(localPos[i]);
-                    Vector3 wn = normalMat.MultiplyVector(localNrm[i]);
-                    float sq = wn.sqrMagnitude;
-                    worldNormals[i] = sq > 1e-12f ? wn * (1f / Mathf.Sqrt(sq)) : Vector3.up;
                 }
                 return worldPos;
             }
 
-            EvaluateSkinned(localPos, localNrm, mesh, skinMats, renderer.transform.localToWorldMatrix, worldPos, worldNormals, null);
+            EvaluateSkinned(localPos, mesh, skinMats, renderer.transform.localToWorldMatrix, worldPos, null);
             return worldPos;
         }
 
         public static void EvaluateSkinned(
             Vector3[] localPos,
-            Vector3[] localNrm,
             Mesh mesh,
             Matrix4x4[] skinMats,
             Matrix4x4 fallbackWorld,
             Vector3[] outWorldPos,
-            Vector3[] outWorldNormals,
             Matrix4x4[] outBlendedMatrices)
         {
             int vc = localPos.Length;
@@ -1072,8 +1062,6 @@ namespace lilMCR.BodyStudio
 
                     if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
                     outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
-                    if (outWorldNormals != null)
-                        outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
                 }
                 return;
             }
@@ -1100,8 +1088,6 @@ namespace lilMCR.BodyStudio
                 }
                 if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
                 outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
-                if (outWorldNormals != null)
-                    outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
             }
         }
 
@@ -1677,12 +1663,12 @@ namespace lilMCR.BodyStudio
                 if (mesh == null || mesh.vertexCount == 0) continue;
 
                 BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
-                    r, mesh, respectActiveBlendShapes, out Vector3[] localPos, out Vector3[] localNrm);
+                    r, mesh, respectActiveBlendShapes, out Vector3[] localPos, out _);
                 int[] activeTris = FilterNonCollapsedTriangles(r, mesh, localPos, respectActiveBlendShapes);
                 if (activeTris.Length < 3) continue;
 
                 Vector3[] worldPos = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(
-                    r, mesh, localPos, localNrm, boneWorldMatrices, out _);
+                    r, mesh, localPos, boneWorldMatrices);
                 int baseVertex = vertList.Count;
                 vertList.AddRange(worldPos);
 
