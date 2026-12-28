@@ -106,18 +106,11 @@ namespace lilMCR.MenuStudio
         static readonly Dictionary<int, Renderer> s_mpbRenderers = new Dictionary<int, Renderer>();
         static readonly List<int> s_mpbIdScratch = new List<int>();
         static readonly List<SavedDrive> s_activeDrives = new List<SavedDrive>();
-        static GameObject s_sampleRoot;
-        static AnimationClip s_clip;
-        static float s_time;
-        static bool s_ownsAnimationMode;
 
         // Snapshot retained while suspended by MacaronPreviewCoordinator (save or another material tool focused).
         static bool s_suspended;
         static readonly Dictionary<ModularAvatarMenuItem, bool> s_suspendedSavedValues = new Dictionary<ModularAvatarMenuItem, bool>();
         static readonly List<SavedDrive> s_suspendedDrives = new List<SavedDrive>();
-        static GameObject s_suspendedSampleRoot;
-        static AnimationClip s_suspendedClip;
-        static float s_suspendedTime;
 
         /// <summary>Raised after preview ended for any reason (the window turns its preview switch off).</summary>
         public static event Action Ended;
@@ -148,9 +141,7 @@ namespace lilMCR.MenuStudio
                     || s_fxParams.Count > 0
                     || s_fxMpb.Count > 0
                     || s_driveMpb.Count > 0
-                    || s_activeDrives.Count > 0
-                    || s_clip != null
-                    || s_sampleRoot != null;
+                    || s_activeDrives.Count > 0;
             }
         }
 
@@ -176,23 +167,8 @@ namespace lilMCR.MenuStudio
             s_suspendedDrives.Clear();
             s_suspendedDrives.AddRange(s_activeDrives);
 
-            if (s_clip != null && s_sampleRoot != null)
-            {
-                if (s_suspendedClip != null && s_suspendedClip != s_clip) Object.DestroyImmediate(s_suspendedClip);
-                s_suspendedSampleRoot = s_sampleRoot;
-                s_suspendedClip = s_clip;
-                s_suspendedTime = s_time;
-                s_sampleRoot = null;
-                s_clip = null;
-            }
-
             RestoreFxOnly();
             RestoreDrivesOnly();
-            if (s_ownsAnimationMode && AnimationMode.InAnimationMode())
-            {
-                AnimationMode.StopAnimationMode();
-                s_ownsAnimationMode = false;
-            }
             if (s_originals.Count > 0)
             {
                 foreach (var entry in s_originals.Values)
@@ -240,16 +216,6 @@ namespace lilMCR.MenuStudio
                     var d = drives[i];
                     if (d.target != null) ApplyDrive(d.target, d.kind, d.property, d.value);
                 }
-            }
-
-            if (s_suspendedClip != null && s_suspendedSampleRoot != null)
-            {
-                var sr = s_suspendedSampleRoot;
-                var sc = s_suspendedClip;
-                var st = s_suspendedTime;
-                s_suspendedSampleRoot = null;
-                s_suspendedClip = null;
-                Sample(sr, sc, st);
             }
 
             SceneView.RepaintAll();
@@ -1474,48 +1440,10 @@ namespace lilMCR.MenuStudio
             SceneView.RepaintAll();
         }
 
-        /// <summary>Plays one of Menu Studio's own clips on the avatar at a time (0..1).</summary>
-        public static void Sample(GameObject avatarRoot, AnimationClip clip, float time)
-        {
-            if (avatarRoot == null || clip == null) return;
-            if (s_suspended)
-            {
-                if (s_suspendedClip != null && s_suspendedClip != clip) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
-                s_suspendedSampleRoot = avatarRoot;
-                s_suspendedClip = clip;
-                s_suspendedTime = time;
-                return;
-            }
-            if (s_clip != null && s_clip != clip) UnityEngine.Object.DestroyImmediate(s_clip);
-            s_sampleRoot = avatarRoot;
-            s_clip = clip;
-            s_time = time;
-            if (!AnimationMode.InAnimationMode())
-            {
-                AnimationMode.StartAnimationMode();
-                s_ownsAnimationMode = true;
-            }
-            AnimationMode.BeginSampling();
-            AnimationMode.SampleAnimationClip(s_sampleRoot, s_clip, s_time * MSAnim.ClipLength);
-            AnimationMode.EndSampling();
-            SceneView.RepaintAll();
-        }
-
         public static void StopSampling()
         {
             s_suspendedDrives.Clear();
-            if (s_suspendedClip != null) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
-            s_suspendedClip = null;
-            s_suspendedSampleRoot = null;
             RestoreDrivesOnly();
-            if (s_ownsAnimationMode && AnimationMode.InAnimationMode())
-            {
-                AnimationMode.StopAnimationMode();
-                s_ownsAnimationMode = false;
-            }
-            if (s_clip != null) UnityEngine.Object.DestroyImmediate(s_clip);
-            s_clip = null;
-            s_sampleRoot = null;
             SceneView.RepaintAll();
         }
 
@@ -1525,9 +1453,6 @@ namespace lilMCR.MenuStudio
             s_suspended = false;
             s_suspendedSavedValues.Clear();
             s_suspendedDrives.Clear();
-            if (s_suspendedClip != null) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
-            s_suspendedClip = null;
-            s_suspendedSampleRoot = null;
 
             RestoreFxOnly();
             s_fxParams.Clear();
