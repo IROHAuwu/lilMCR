@@ -2484,84 +2484,8 @@ namespace lilMCR.BodyStudio
             animatedContactFlagsByTf = new Dictionary<Transform, List<(Type, ContactAnimFlags)>>();
             if (avatarRoot == null) return;
 
-            var seenClipBasis = new HashSet<(int clipId, int basisId)>();
-            var scopedList = new List<(AnimationClip clip, Transform basis)>(64);
-
-            List<MacaronCore.ScopedAnimationClip> coreClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
-            if (coreClips != null)
-            {
-                for (int i = 0; i < coreClips.Count; i++)
-                {
-                    AnimationClip clip = coreClips[i].Clip;
-                    Transform basis = coreClips[i].PathRoot;
-                    if (clip == null || basis == null) continue;
-                    if (seenClipBasis.Add((clip.GetInstanceID(), basis.GetInstanceID())))
-                        scopedList.Add((clip, basis));
-                }
-            }
-
-            void AddControllerClips(RuntimeAnimatorController rc, Transform basis)
-            {
-                if (rc == null || basis == null) return;
-                foreach (AnimationClip clip in MacaronCore.CollectControllerClips(rc))
-                {
-                    if (clip == null) continue;
-                    if (seenClipBasis.Add((clip.GetInstanceID(), basis.GetInstanceID())))
-                        scopedList.Add((clip, basis));
-                }
-            }
-
-            foreach (Animator anim in avatarRoot.GetComponentsInChildren<Animator>(true))
-            {
-                if (anim != null && anim.runtimeAnimatorController != null)
-                    AddControllerClips(anim.runtimeAnimatorController, anim.transform);
-            }
-
-            Component vrcDesc = FindVrcAvatarDescriptor(avatarRoot);
-            if (vrcDesc != null)
-            {
-                using (var so = new SerializedObject(vrcDesc))
-                {
-                    foreach (string field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
-                    {
-                        SerializedProperty layers = so.FindProperty(field);
-                        if (layers == null || !layers.isArray) continue;
-                        for (int i = 0; i < layers.arraySize; i++)
-                        {
-                            SerializedProperty elem = layers.GetArrayElementAtIndex(i);
-                            SerializedProperty isDef = elem.FindPropertyRelative("isDefault");
-                            if (isDef != null && isDef.boolValue) continue;
-                            var rc = elem.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
-                            if (rc != null) AddControllerClips(rc, avatarRoot.transform);
-                        }
-                    }
-                }
-            }
-
-            Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
-            if (tMerge != null)
-            {
-                foreach (Component merge in avatarRoot.GetComponentsInChildren(tMerge, true))
-                {
-                    if (merge == null) continue;
-                    if (merge is Behaviour mBeh && !mBeh.enabled) continue;
-                    var rc = BodyStudioMenuIntegrator.GetMember(merge, "animator") as RuntimeAnimatorController;
-                    if (rc == null) continue;
-                    Transform basis = avatarRoot.transform;
-                    object mode = BodyStudioMenuIntegrator.GetMember(merge, "pathMode");
-                    if (mode != null && Convert.ToInt32(mode) == 0)
-                    {
-                        basis = merge.transform;
-                        object refObj = BodyStudioMenuIntegrator.GetMember(merge, "relativePathRoot");
-                        var getMethod = refObj != null ? refObj.GetType().GetMethod("Get", new[] { typeof(Component) }) : null;
-                        var go = getMethod != null ? getMethod.Invoke(refObj, new object[] { merge }) as GameObject : null;
-                        if (go != null) basis = go.transform;
-                    }
-                    AddControllerClips(rc, basis);
-                }
-            }
-
-            if (scopedList.Count == 0) return;
+            List<MacaronCore.ScopedAnimationClip> scopedClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
+            if (scopedClips.Count == 0) return;
 
             var constraintTypesTmp = animatedConstraintTypesByTf;
             var contactFlagsTmp = animatedContactFlagsByTf;
@@ -2615,10 +2539,10 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            for (int c = 0; c < scopedList.Count; c++)
+            for (int c = 0; c < scopedClips.Count; c++)
             {
-                AnimationClip clip = scopedList[c].clip;
-                Transform basis = scopedList[c].basis;
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform basis = scopedClips[c].PathRoot;
                 EditorCurveBinding[] floatBindings = AnimationUtility.GetCurveBindings(clip);
                 if (floatBindings != null)
                 {
