@@ -49,6 +49,9 @@ namespace liltoon_MCR.MeshEditor
         private Vector3[] lines, screenUV;
         private Rect cachedImage;
         private bool screenDirty = true;
+        // The part of "lines" inside the canvas, packed to its front; wireWidth 0 = not clipped yet.
+        private int lineCount;
+        private float wireWidth, wireHeight;
         private int selectedCount;
         private int weightedBoneCount, linkedPhysBoneCount;
         private bool rigInfoDirty = true;
@@ -865,6 +868,23 @@ namespace liltoon_MCR.MeshEditor
             MacaronUv.FillScreenCache(image, uv, indices, selected.Length, screenUV, lines);
             cachedImage = image;
             screenDirty = false;
+            wireWidth = 0f;
+        }
+
+        private void ClipWire(float w, float h)
+        {
+            if (wireWidth == w && wireHeight == h) return;
+            // A clipped wire has lost what lies outside the old size.
+            if (wireWidth != 0f) { screenDirty = true; UpdateScreenCache(cachedImage); }
+            lineCount = 0;
+            for (int i = 0; i + 1 < lines.Length; i += 2)
+            {
+                Vector2 a = lines[i], b = lines[i + 1];
+                if (!ClipLineRect(ref a, ref b, w, h)) continue;
+                lines[lineCount++] = a;
+                lines[lineCount++] = b;
+            }
+            wireWidth = w; wireHeight = h;
         }
 
         private static Material OverlayMaterial()
@@ -938,17 +958,10 @@ namespace liltoon_MCR.MeshEditor
                             }
                             if (showWire && lines != null)
                             {
+                                ClipWire(cw, ch);
                                 GL.Begin(GL.LINES);
                                 GL.Color(new Color(1f, 0.15f, 0.15f, 0.85f));
-                                for (int i = 0; i + 1 < lines.Length; i += 2)
-                                {
-                                    Vector2 a = lines[i], b = lines[i + 1];
-                                    if (ClipLineRect(ref a, ref b, cw, ch))
-                                    {
-                                        GL.Vertex3(a.x, a.y, 0f);
-                                        GL.Vertex3(b.x, b.y, 0f);
-                                    }
-                                }
+                                for (int i = 0; i < lineCount; i++) GL.Vertex3(lines[i].x, lines[i].y, 0f);
                                 GL.End();
                             }
                             if (hovering && !panning && selected != null)
