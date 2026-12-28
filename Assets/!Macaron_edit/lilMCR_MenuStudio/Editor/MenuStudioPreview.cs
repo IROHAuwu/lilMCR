@@ -30,7 +30,6 @@ namespace lilMCR.MenuStudio
         {
             public Transform target;
             public Action<Transform> restoreOn;
-            public bool isMpb;
         }
 
         struct LayerSource
@@ -173,7 +172,7 @@ namespace lilMCR.MenuStudio
             {
                 foreach (var entry in s_originals.Values)
                 {
-                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
+                    if (entry.target == null || entry.restoreOn == null) continue;
                     try { entry.restoreOn(entry.target); }
                     catch (Exception) { }
                 }
@@ -267,7 +266,7 @@ namespace lilMCR.MenuStudio
                 var restoredTargets = new HashSet<Transform>();
                 foreach (var entry in s_originals.Values)
                 {
-                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
+                    if (entry.target == null || entry.restoreOn == null) continue;
                     Transform root = CopiedAvatar(entry.target, built, best);
                     if (root == null) continue;
                     var t = Counterpart(root, entry.target, built.transform);
@@ -372,12 +371,6 @@ namespace lilMCR.MenuStudio
             s_mpbIdScratch.Clear();
         }
 
-        static void RemoveMpbLayerOnTransform(Transform tr, Type rType)
-        {
-            var rr = tr != null ? tr.GetComponent(rType) as Renderer : null;
-            if (rr != null) MacaronPreviewCoordinator.RemovePropertyBlockLayer(rr, -1, MpbLayerId);
-        }
-
         static void RecordSavedDrive(List<SavedDrive> list, GameObject target, MSDriveKind kind, string property, Vector4 value)
         {
             string prop = property ?? "";
@@ -441,12 +434,6 @@ namespace lilMCR.MenuStudio
             s_driveTouched.Add(key);
         }
 
-        static void KeepDriveMpb(string key, Transform target, Action<Transform> restoreOn)
-        {
-            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn, isMpb = true };
-            s_driveTouched.Add(key);
-        }
-
         /// <summary>Shows the drives at the given values on the avatar (nothing is recorded or saved).</summary>
         public static void ApplyDrives(IList<MSDrive> drives, Func<MSDrive, Vector4> valueOf)
         {
@@ -507,8 +494,6 @@ namespace lilMCR.MenuStudio
                     var r = go.GetComponent<Renderer>();
                     if (r == null || string.IsNullOrEmpty(property)) break;
                     int rId = r.GetInstanceID();
-                    Type rType = r.GetType();
-                    KeepDriveMpb(rId + "|drivempb", t, tr => RemoveMpbLayerOnTransform(tr, rType));
                     MpbProps props = GetOrCreateMpbProps(s_driveMpb, rId, r);
                     if (kind == MSDriveKind.MaterialFloat) props.SetFloat(property, v.x);
                     else props.SetColor(property, new Color(v.x, v.y, v.z, v.w));
@@ -715,12 +700,6 @@ namespace lilMCR.MenuStudio
             s_fxTouched.Add(key);
         }
 
-        static void KeepFxMpb(string key, Transform target, Action<Transform> restoreOn)
-        {
-            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn, isMpb = true };
-            s_fxTouched.Add(key);
-        }
-
         static void RestoreFxOnly()
         {
             if (s_fxTouched.Count > 0)
@@ -729,7 +708,7 @@ namespace lilMCR.MenuStudio
                 {
                     ValueRestore entry;
                     if (!s_originals.TryGetValue(key, out entry)) continue;
-                    if (!entry.isMpb && entry.target != null && entry.restoreOn != null)
+                    if (entry.target != null && entry.restoreOn != null)
                     {
                         try { entry.restoreOn(entry.target); }
                         catch (Exception) { }
@@ -749,7 +728,7 @@ namespace lilMCR.MenuStudio
                 {
                     ValueRestore entry;
                     if (!s_originals.TryGetValue(key, out entry)) continue;
-                    if (!entry.isMpb && entry.target != null && entry.restoreOn != null)
+                    if (entry.target != null && entry.restoreOn != null)
                     {
                         try { entry.restoreOn(entry.target); }
                         catch (Exception) { }
@@ -1394,8 +1373,6 @@ namespace lilMCR.MenuStudio
                 if (targetRenderer != null && (matColors.Count > 0 || matFloats.Count > 0))
                 {
                     int rId = targetRenderer.GetInstanceID();
-                    Type rType = targetRenderer.GetType();
-                    KeepFxMpb(rId + "|fxmpb", t, tr => RemoveMpbLayerOnTransform(tr, rType));
                     MpbProps props = GetOrCreateMpbProps(s_fxMpb, rId, targetRenderer);
                     foreach (var mc in matColors) props.SetVector(mc.Key, mc.Value);
                     foreach (var mf in matFloats) props.SetFloat(mf.Key, mf.Value);
@@ -1471,7 +1448,7 @@ namespace lilMCR.MenuStudio
             {
                 foreach (var entry in s_originals.Values)
                 {
-                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
+                    if (entry.target == null || entry.restoreOn == null) continue;
                     try { entry.restoreOn(entry.target); }
                     catch (Exception) { }
                 }
