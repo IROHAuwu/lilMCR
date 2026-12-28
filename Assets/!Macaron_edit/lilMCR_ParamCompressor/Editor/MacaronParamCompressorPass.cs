@@ -620,7 +620,6 @@ namespace liltoon_MCR
                     {
                         int bCap = bps * steps;
                         if(bCap >= sortedBools.Count) break;
-                        if(bCap <= bps) continue;
                         if(bCap == maxBoolsAtSteps) continue;
                         boolCandidates.Add(sortedBools.GetRange(0, bCap));
                     }
@@ -656,7 +655,6 @@ namespace liltoon_MCR
                     {
                         int cap = nps * steps;
                         if(cap >= worthwhile.Count) break;
-                        if(cap <= nps) continue;
                         List<VRCExpressionParameters.Parameter> prefix = worthwhile.GetRange(0, cap);
                         EvaluateCandidate(MakePlan(prefix, none, steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                         for(int bi = 0; bi < boolCandidates.Count; bi++)

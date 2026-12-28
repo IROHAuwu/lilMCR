@@ -133,8 +133,6 @@ namespace liltoon_MCR
             public int MaxBitWidth = 8;
             public bool OptimizeFloatBitWidth = true;
             public int MinFloatBitWidth = 6;
-            public bool ExcludeInts;
-            public bool ExcludeFloats;
         }
 
         public sealed class PreAaoSnapshot
@@ -428,11 +426,6 @@ namespace liltoon_MCR
 
                 if(spec.ValueType == VRCExpressionParameters.ValueType.Int)
                 {
-                    if(options.ExcludeInts)
-                    {
-                        dec.Reason = "Excluded Int";
-                        continue;
-                    }
                     if(spec.OriginalBitWidth > 8)
                     {
                         dec.Reason = "Custom wide bitWidth (> 8)";
@@ -475,7 +468,7 @@ namespace liltoon_MCR
                 }
                 else if(spec.ValueType == VRCExpressionParameters.ValueType.Float)
                 {
-                    if(options.ExcludeFloats || !options.OptimizeFloatBitWidth)
+                    if(!options.OptimizeFloatBitWidth)
                     {
                         dec.Reason = "Float optimization disabled";
                         continue;
@@ -550,14 +543,6 @@ namespace liltoon_MCR
                 {
                     FloatCandidate fc = floatCandidates[i];
                     bool targetSigned = fc.Decision.TargetSigned;
-                    // If never flipped in A-1 and still safe as Unsigned [0,1], we may consider Unsigned at lower bit if safe
-                    if(targetSigned && !fc.Obs.HasNegativeEvidence && !fc.Obs.HasSpeedOrCycleOffsetBinding)
-                    {
-                        if(IsFloatTargetSafe(fc.Obs, fc.Spec.OriginalBitWidth, fc.Spec.OriginalSigned, 7, false))
-                        {
-                            targetSigned = false;
-                        }
-                    }
 
                     int baseFloor = targetSigned ? signedFloatFloor : userMinFloat;
                     if(fc.Obs.HasAnimClipCurveWriter)
@@ -595,11 +580,6 @@ namespace liltoon_MCR
                         FloatCandidate fc = floatCandidates[i];
                         if(fc.Decision.TargetBitWidth <= fc.EffectiveMinBits) continue;
                         int nextBits = fc.Decision.TargetBitWidth - 1;
-                        if(!IsFloatTargetSafe(fc.Obs, fc.Spec.OriginalBitWidth, fc.Spec.OriginalSigned, nextBits, fc.StepTargetSigned))
-                        {
-                            fc.EffectiveMinBits = fc.Decision.TargetBitWidth;
-                            continue;
-                        }
                         fc.Decision.TargetBitWidth = nextBits;
                         fc.Decision.TargetSigned = fc.StepTargetSigned;
                         fc.Decision.Optimized = true;
@@ -885,9 +865,7 @@ namespace liltoon_MCR
                 MinBitWidth = VrcParamApi.MinBitWidth,
                 MaxBitWidth = VrcParamApi.MaxBitWidth,
                 OptimizeFloatBitWidth = settings == null || settings.optimizeFloatBitWidth,
-                MinFloatBitWidth = settings != null ? settings.minFloatBitWidth : 6,
-                ExcludeInts = settings != null && settings.excludeInts,
-                ExcludeFloats = settings != null && settings.excludeFloats
+                MinFloatBitWidth = settings != null ? settings.minFloatBitWidth : 6
             };
 
             return PlanNativeOptimization(
