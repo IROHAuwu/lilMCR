@@ -157,7 +157,11 @@ namespace liltoon_MCR.Indent
                 {
                     // The mask was left over from an earlier use of Skin Press; with the effect off nobody could see it.
                     // A material that is only off on this mesh still uses its mask elsewhere, so that one is current.
-                    if (!Uses(MacaronBuildMaterialMap.ResolveOriginal(avatar, source))) copy.SetFloat("_MCR_IndentMaskAmount", 0f);
+                    if (!Uses(MacaronBuildMaterialMap.ResolveOriginal(avatar, source)))
+                    {
+                        copy.SetFloat("_MCR_IndentMaskAmount", 0f);
+                        copy.SetFloat("_MCR_IndentSoftMask", 0f);
+                    }
                     else if (copy.GetTexture("_MCR_IndentMask") != null) copy.EnableKeyword(MacaronCore.KeywordMasks);
                 }
                 copy.EnableKeyword(MacaronCore.KeywordIndent);

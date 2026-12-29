@@ -44,6 +44,8 @@ Shader "Hidden/Macaron/HairDepth"
         [HideInInspector] _MCR_IndentMask ("Indent Mask", 2D) = "white" {}
         [HideInInspector] _MCR_IndentMaskAmount ("Indent Mask Amount", Float) = 1
         [HideInInspector] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
+        [HideInInspector] _MCR_IndentSoftMask ("Indent Softness From Mask", Float) = 0
+        [HideInInspector] _MCR_IndentSoftMin ("Indent Hardest Softness", Float) = 0.003
         [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0
     }
     SubShader
@@ -96,6 +98,7 @@ Shader "Hidden/Macaron/HairDepth"
                 float _MCR_IndentSharpness, _MCR_IndentBulge, _MCR_IndentSideSquish, _MCR_IndentNormalStrength, _MCR_IndentBackFade;
                 float _MCR_IndentRadiusScale, _MCR_IndentPalmScale, _MCR_IndentCustomRadius, _MCR_IndentCustomHeight;
                 float _MCR_IndentExcludeOwnHands, _MCR_IndentShadowSoftness, _MCR_IndentMaskAmount, _MCR_IndentMaskSource, _MCR_IndentUV6Ready;
+                float _MCR_IndentSoftMask, _MCR_IndentSoftMin;
                 uniform float4x4 _VRChatContact_Transforms_MCR_Indent[9];
                 uniform float4 _VRChatContact_Data_MCR_Indent[9];
                 #define LIL_MATRIX_M unity_ObjectToWorld

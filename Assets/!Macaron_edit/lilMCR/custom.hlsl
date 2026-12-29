@@ -68,6 +68,8 @@
         float _MCR_IndentShadowFalloff; \
         float _MCR_IndentMaskAmount; \
         float _MCR_IndentMaskSource; \
+        float _MCR_IndentSoftMask; \
+        float _MCR_IndentSoftMin; \
         float _MCR_IndentAdjActive; \
         float _MCR_IndentUV6Ready; \
         float _MCR_IndentTessEnable; \

@@ -1030,7 +1030,7 @@ void LMP_IndentOS_Predecoded(
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     MCR_INDENT_LOCAL(origPosWS)
-    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float softMargin = max(MCR_IndentSoftnessAt(uvMain, MCR_INDENT_SOFTNESS), 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;

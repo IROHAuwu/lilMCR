@@ -700,6 +700,7 @@ namespace Macaron.Hair
             "_MCR_IndentNormalStrength", "_MCR_IndentBackFade", "_MCR_IndentRadiusScale", "_MCR_IndentPalmScale",
             "_MCR_IndentCustomRadius", "_MCR_IndentCustomHeight", "_MCR_IndentExcludeOwnHands",
             "_MCR_IndentShadowSoftness", "_MCR_IndentMaskAmount", "_MCR_IndentMaskSource", "_MCR_IndentUV6Ready",
+            "_MCR_IndentSoftMask", "_MCR_IndentSoftMin",
         };
 
         static void CopyIndentToAux(Material hair, Material target)
