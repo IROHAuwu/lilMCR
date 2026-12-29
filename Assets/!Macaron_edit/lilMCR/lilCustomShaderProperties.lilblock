@@ -203,6 +203,8 @@
         [NoScaleOffset] _MCR_IndentMask ("Indent Mask", 2D) = "white" {}
         _MCR_IndentMaskAmount ("Indent Mask Amount", Range(0, 1)) = 1
         [Enum(Dedicated Mask,0,Global Mask G,1)] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
+        [ToggleUI] _MCR_IndentSoftMask ("Softness From Mask (G)", Float) = 0
+        _MCR_IndentSoftMin ("Hardest Softness (m)", Range(0.002, 0.05)) = 0.003
         [HideInInspector] _MCR_IndentAdjActive ("Adjuster Contact Indent Active", Float) = 1
         [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0
         [ToggleUI] _MCR_IndentTessEnable ("Indent Auto Tessellation", Float) = 0

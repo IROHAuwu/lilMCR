@@ -1727,6 +1727,7 @@ public static class SoftPhysicsChecks
                 skin.SetFloat("_MCR_IndentEnable", on ? 0f : 1f);
                 skin.SetTexture("_MCR_IndentMask", mask);
                 skin.SetFloat("_MCR_IndentMaskAmount", 0.8f);
+                skin.SetFloat("_MCR_IndentSoftMask", 1f);
                 if (!on) { skin.EnableKeyword("_MCR_INDENT_ON"); skin.EnableKeyword("_MCR_MASKS_ON"); }
                 f.body.sharedMaterial = f.cloth.sharedMaterial = skin;
                 var press = new GameObject("press").AddComponent<liltoon_MCR.Indent.MacaronIndent>();
@@ -1746,7 +1747,9 @@ public static class SoftPhysicsChecks
                     Check(label + "still on", m.GetFloat("_MCR_IndentEnable") == 1f);
                     Check(label + "whole body or breasts only", m.GetFloat("_MCR_IndentBreastMode") == (on ? 2f : 1f));
                     Check(label + "mask kept", mask != null && m.GetTexture("_MCR_IndentMask") == mask && Mathf.Approximately(m.GetFloat("_MCR_IndentMaskAmount"), 0.8f));
+                    Check(label + "softness mask kept", m.GetFloat("_MCR_IndentSoftMask") == 1f);
                 }
+                Check("a mask left over from earlier changes nothing", Of("Shirt").GetFloat("_MCR_IndentSoftMask") == (on ? 0f : 1f));
                 Check("the other mesh follows its material", Of("Shirt").GetFloat("_MCR_IndentBreastMode") == (on ? 1f : 2f));
                 Check("source untouched", skin.GetFloat("_MCR_IndentEnable") == (on ? 0f : 1f) && !skin.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
             }

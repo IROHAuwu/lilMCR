@@ -33,7 +33,7 @@ public static class SkinPressPcssChecks
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0;
-        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers, TessellatedPcss }.Concat(Open))
+        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers, TessellatedPcss, SoftnessMask }.Concat(Open))
         {
             try
             {
@@ -557,5 +557,135 @@ public static class SkinPressPcssChecks
                     }
         }
         Require(compiled == 24 && failed.Count == 0, failed.Count + " of " + compiled + " failed\n" + string.Join("\n", failed));
+    }
+
+    // A round contact pressed into 10 cm of flat skin. The softness mask off changes no bit, black is as hard as the material
+    // says, white as soft as before, and a gradient between them neither tears nor turns over.
+    static void SoftnessMask()
+    {
+        const int size = 128;
+        const float width = .1f;
+        Shader look = MacaronCore.MainShader;
+        string[] values = Enumerable.Range(0, look.GetPropertyCount()).Select(look.GetPropertyName)
+            .Where(n => n.StartsWith("_MCR_Indent") && !n.Contains("Breast") && !n.Contains("Switched") && !n.EndsWith("Color") && n != "_MCR_IndentMask").ToArray();
+        Shader shader = ShaderUtil.CreateShaderAsset(@"Shader ""Hidden/MCR_SoftnessMaskCheck""
+{
+    Properties { _MCR_IndentMask ("""", 2D) = ""white"" {} _MCR_GlobalMask ("""", 2D) = ""white"" {} }
+    SubShader { Pass {
+        Cull Off ZWrite Off ZTest Always
+        CGPROGRAM
+        #pragma target 5.0
+        #pragma vertex vert_img
+        #pragma fragment frag
+        #define _MCR_INDENT_ON 1
+        #define MCR_INDENT_NO_TESSELLATION
+        #include ""UnityCG.cginc""
+        float " + string.Join(", ", values) + @", _MCR_Active, _MCR_AdjActive, _MCR_LocalOnly, _MCR_AdjLocalOnly, _MCR_UzuIsLocal;
+        float4 _MCR_GlobalMask_ST;
+        float4x4 _VRChatContact_Transforms_MCR_Indent[9]; float4 _VRChatContact_Data_MCR_Indent[9];
+        Texture2D _MCR_GlobalMask, _MCR_IndentMask; SamplerState mcr_linear_clamp_sampler;
+        #define lil_sampler_linear_repeat mcr_linear_clamp_sampler
+        #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
+        #define LIL_MATRIX_M unity_ObjectToWorld
+        float3 lilTransformOStoWS(float3 p) { return p; }
+        float3 lilTransformWStoOS(float3 p) { return p; }
+        float3 lilTransformNormalOStoWS(float3 n, bool b) { return n; }
+        #include ""Assets/!Macaron_edit/lilMCR/mcr_indent.hlsl""
+        float4 frag(v2f_img i) : SV_Target
+        {
+            float4 p = float4((i.uv.x - 0.5) * 0.1, 0.0, (i.uv.y - 0.5) * 0.1, 1.0), t = float4(1.0, 0.0, 0.0, 1.0);
+            float3 n = float3(0.0, 1.0, 0.0);
+            float shade;
+            Macaron_IndentOS(p, n, t, float2(0.0, 0.0), i.uv, false, shade);
+            return float4(p.xyz, shade);
+        }
+        ENDCG
+    } }
+}", false);
+        var material = new Material(shader);
+        var masks = new List<Texture2D>();
+        RenderTexture active = RenderTexture.active;
+        RenderTexture rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+        var read = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+        try
+        {
+            Require(!ShaderUtil.ShaderHasError(shader), "the test shader does not compile");
+            Texture2D Mask(Func<float, float> soft)
+            {
+                var mask = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true) { wrapMode = TextureWrapMode.Clamp };
+                mask.SetPixels(Enumerable.Range(0, size * size).Select(i => new Color(1f, soft((i % size + .5f) / size), 0f)).ToArray());
+                mask.Apply();
+                masks.Add(mask);
+                return mask;
+            }
+            Color[] Press(Texture2D mask, float use, float softness, float hardest = .003f)
+            {
+                foreach (string n in values) material.SetFloat(n, look.GetPropertyDefaultFloatValue(look.FindPropertyIndex(n)));
+                foreach (string n in new[] { Enable, "_MCR_IndentAdjActive", "_MCR_Active", "_MCR_AdjActive" }) material.SetFloat(n, 1f);
+                material.SetFloat("_MCR_IndentMaxDepth", .01f);
+                material.SetFloat("_MCR_IndentCustomRadius", .012f);
+                material.SetFloat("_MCR_IndentCustomHeight", 0f);
+                material.SetFloat("_MCR_IndentSoftness", softness);
+                material.SetFloat("_MCR_IndentSoftMask", use);
+                material.SetFloat("_MCR_IndentSoftMin", hardest);
+                material.SetTexture("_MCR_IndentMask", mask);
+                float Bits(int i) => BitConverter.ToSingle(BitConverter.GetBytes(i), 0);
+                var places = Enumerable.Repeat(Matrix4x4.identity, 9).ToArray();
+                places[0] = Matrix4x4.Translate(new Vector3(0f, .002f, 0f));
+                var data = new Vector4[9];
+                data[0] = new Vector4(Bits(1), Bits(1 << 3), 0f, 0f);       // a custom sender of player 1
+                data[8] = new Vector4(Bits(2), Bits(1), 0f, 0f);            // one contact
+                material.SetMatrixArray("_VRChatContact_Transforms_MCR_Indent", places);
+                material.SetVectorArray("_VRChatContact_Data_MCR_Indent", data);
+                Graphics.Blit(null, rt, material);
+                RenderTexture.active = rt;
+                read.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+                return read.GetPixels();
+            }
+            float Apart(Color[] a, Color[] b) => a.Zip(b, (x, y) => Mathf.Max(Mathf.Abs(x.r - y.r), Mathf.Abs(x.g - y.g), Mathf.Abs(x.b - y.b), Mathf.Abs(x.a - y.a))).Max();
+
+            Texture2D white = Mask(x => 1f), black = Mask(x => 0f), ramp = Mask(x => Mathf.Clamp01(.5f + (x - .5f) * 5f));    // over 2 cm
+            Color[] soft = Press(white, 0f, .016f), hard = Press(white, 0f, .003f), blend = Press(ramp, 1f, .016f);
+            Require(soft.Min(c => c.g) < -.004f, "the contact leaves no dent: " + soft.Min(c => c.g));
+            Require(Apart(soft, hard) > .001f, "soft and hard look the same");
+            Require(Press(ramp, 0f, .016f).SequenceEqual(soft), "a mask changes the skin while the setting is off");
+            Require(Apart(Press(white, 1f, .016f), soft) < 1e-6f, "white is not the softness of the material");
+            Require(Apart(Press(black, 1f, .016f), hard) < 1e-6f, "black is not the hardest softness");
+            Require(Apart(Press(black, 1f, .016f, .05f), soft) < 1e-6f, "the hardest softness makes the skin softer");
+            float left = 0f, right = 0f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int i = y * size + x;
+                    if (x < size * 3 / 10) left = Mathf.Max(left, Mathf.Abs(blend[i].g - hard[i].g));
+                    if (x > size * 7 / 10) right = Mathf.Max(right, Mathf.Abs(blend[i].g - soft[i].g));
+                    if (x + 1 == size || y + 1 == size) continue;
+                    Color a = blend[i], u = blend[i + 1], v = blend[i + size];
+                    float area = ((u.r - a.r) * (v.b - a.b) - (u.b - a.b) * (v.r - a.r)) * (size / width) * (size / width);
+                    Require(area > .4f, "the skin folds at " + x + ", " + y + ": " + area);
+                    Require(Mathf.Max(Mathf.Abs(u.g - a.g), Mathf.Abs(v.g - a.g)) < 2f * width / size, "the skin tears at " + x + ", " + y);
+                }
+            Require(left < 1e-6f && right < 1e-6f, "outside the gradient: " + left + ", " + right);
+        }
+        finally
+        {
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(rt);
+            foreach (Object o in masks.Cast<Object>().Concat(new Object[] { read, material, shader })) Object.DestroyImmediate(o);
+        }
+
+        // Sheer Hair draws the hair again with shaders of its own, which have to be pressed the same way.
+        Material hair = NewMaterial("Hair", true);
+        hair.SetFloat("_MCR_IndentSoftMask", 1f);
+        hair.SetFloat("_MCR_IndentSoftMin", .007f);
+        foreach (string name in new[] { "MacaronHairDepth", "MacaronHairFakeShadow" })
+        {
+            Shader part = AssetDatabase.LoadAssetAtPath<Shader>("Assets/!Macaron_edit/lilMCR_SheerHair/Shader/" + name + ".shader");
+            Require(part != null && !ShaderUtil.ShaderHasError(part), name + " has an error");
+            var copy = new Material(part);
+            Call("Macaron.Hair.HairBuilder", "CopyIndentToAux", hair, copy);
+            Require(copy.GetFloat("_MCR_IndentSoftMask") == 1f && copy.GetFloat("_MCR_IndentSoftMin") == .007f, name + " does not get the softness mask");
+            Object.DestroyImmediate(copy);
+        }
     }
 }

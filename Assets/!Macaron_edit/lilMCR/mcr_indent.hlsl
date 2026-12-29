@@ -153,10 +153,14 @@ float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out in
     return sLen2 > 1e-12 ? smoothOS * rsqrt(sLen2) : nOS;
 }
 
+#if defined(_MCR_MASKS_ON) || !defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_FAKESHADOW) || defined(LILMCR_PCSS_PASS) || defined(MCR_WORLD_CAPTURE_PASS)
+    #define MCR_INDENT_MASKS
+#endif
+
 float MCR_IndentSampleMask(float2 uvMain)
 {
     float mask = 1.0;
-#if defined(_MCR_MASKS_ON) || !defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_FAKESHADOW) || defined(LILMCR_PCSS_PASS) || defined(MCR_WORLD_CAPTURE_PASS)
+#if defined(MCR_INDENT_MASKS)
     if(_MCR_IndentMaskAmount > 0.0)
     {
         float m = 1.0;
@@ -173,6 +177,22 @@ float MCR_IndentSampleMask(float2 uvMain)
     }
 #endif
     return mask;
+}
+
+// Softness painted on the dedicated mask, whatever the source and the amount of the depth mask are: white in G keeps the
+// softness, black takes the hardest one, gray lies between. It never gets wider than without the mask, so everything that
+// leaves places out by the widest softness stays right.
+float MCR_IndentSoftnessAt(float2 uvMain, float softness)
+{
+#if defined(MCR_INDENT_MASKS)
+    [branch]
+    if(_MCR_IndentSoftMask > 0.5)
+    {
+        float m = LIL_SAMPLE_2D_LOD(_MCR_IndentMask, lil_sampler_linear_repeat, uvMain, 0).g;
+        softness = lerp(min(_MCR_IndentSoftMin, softness), softness, saturate(m));
+    }
+#endif
+    return softness;
 }
 
 // Soft Physics adds the avatar's own arms behind the hands and fingers. They come through the receiver that also tells the
@@ -1303,7 +1323,7 @@ void Macaron_IndentOS_Ex(
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     MCR_INDENT_LOCAL(origPosWS)
     MCR_INDENT_OUTSIDE(uv6, outPosHand)
-    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float softMargin = max(MCR_IndentSoftnessAt(uvMain, MCR_INDENT_SOFTNESS), 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
@@ -1497,7 +1517,7 @@ void MCR_IndentEvalFS(
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     MCR_INDENT_LOCAL(origPosWS)
-    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float softMargin = max(MCR_IndentSoftnessAt(uvMain, MCR_INDENT_SOFTNESS), 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
@@ -1594,7 +1614,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     MCR_INDENT_LOCAL(origPosWS)
-    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float softMargin = max(MCR_IndentSoftnessAt(fd.uvMain, MCR_INDENT_SOFTNESS), 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);

@@ -347,9 +347,13 @@ namespace liltoon_MCR
             indentShadowColor.ColorInlineExtra = true;
             indent.Props.Add(indentShadowColor);
             MacaronProp indentMask = When(P("_MCR_IndentMask", "排除遮罩", MacaronPropKind.Texture,
-                "白 = 可凹陷、黑 = 排除（R 通道）。建議將眼皮與睫毛周圍塗黑排除。"), g => g("_MCR_IndentMaskSource") < 0.5f);
+                "白 = 可凹陷、黑 = 排除（R 通道）。建議將眼皮與睫毛周圍塗黑排除。"), g => g("_MCR_IndentMaskSource") < 0.5f || g("_MCR_IndentSoftMask") > 0.5f);
             indentMask.TextureExtra = "_MCR_IndentMaskAmount";
             indent.Props.Add(indentMask);
+            indent.Props.Add(P("_MCR_IndentSoftMask", "柔軟度跟著遮罩", MacaronPropKind.Toggle,
+                "用凹陷遮罩的 G 通道決定每個位置有多軟：白 = 最軟（使用上面的柔軟範圍）、黑 = 最硬、灰色依深淺平滑過渡，畫成漸層就會慢慢變硬；黑白直接相接會出現摺痕，漸層建議 5 公分以上。深度仍由 R 通道控制；純灰階的圖兩者會一起變，只想改柔軟度時把遮罩強度調成 0。貼圖請關閉 sRGB。"));
+            indent.Props.Add(Under("_MCR_IndentSoftMask", P("_MCR_IndentSoftMin", "最硬處柔軟範圍 (m)", MacaronPropKind.Slider,
+                "遮罩全黑的位置使用的柔軟範圍。不會超過上面的柔軟範圍。")));
 
             // Advanced (expert fine-tuning, folded by default for 100% backward compatibility)
             indent.Props.Add(Adv(Head(P("_MCR_IndentAmount", "凹陷總強度", MacaronPropKind.Slider), "變形細節")));
