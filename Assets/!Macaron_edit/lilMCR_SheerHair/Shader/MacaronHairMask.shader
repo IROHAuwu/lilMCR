@@ -6,7 +6,8 @@
 // own translucent hair copy, and only the step between two neighbouring levels is dithered (fine, low contrast).
 // The mask material of level _MHLevel draws exactly the pixels of that level, so draw order does not matter.
 // _MH_ALPHA_ON: the alpha of the eye / brow material scales the level the same way, so the bangs are opaque again where
-// the material has faded out (Edge Fade) instead of showing the skin behind it.
+// the material fades out (Edge Fade). They have to be opaque well before it is gone: a half faded brow is mostly skin,
+// and skin seen through darker hair is a bright line around the brow.
 Shader "Hidden/Macaron/HairMask"
 {
     Properties
@@ -24,6 +25,7 @@ Shader "Hidden/Macaron/HairMask"
         _MHAlphaMaskValue ("Alpha Mask Value", Float) = 0
         _MHCutoff ("Alpha cutoff", Float) = 0.001
         _MHCutout ("Cutout", Float) = 0
+        _MHFull ("Highest alpha of the area", Float) = 1
     }
     SubShader
     {
@@ -59,7 +61,7 @@ Shader "Hidden/Macaron/HairMask"
                 sampler2D _MainTex;     float4 _MainTex_ST;
                 sampler2D _MHAlphaMask; float4 _MHAlphaMask_ST;
                 float4 _Color;
-                float _MHAlphaMaskMode, _MHAlphaMaskScale, _MHAlphaMaskValue, _MHCutoff, _MHCutout;
+                float _MHAlphaMaskMode, _MHAlphaMaskScale, _MHAlphaMaskValue, _MHCutoff, _MHCutout, _MHFull;
             #endif
 
             struct appdata
@@ -122,8 +124,9 @@ Shader "Hidden/Macaron/HairMask"
             }
 
             #if defined(_MH_ALPHA_ON)
-            // How much of the eye / brow material is drawn here: the alpha of lilToon's main texture and alpha mask.
-            float FaceAlpha(float2 uv)
+            // How sheer the bangs are here, from the alpha of lilToon's main texture and alpha mask. Relative to the highest
+            // alpha of the area, so a brow that is translucent as a whole stays visible: opaque below 80 %, sheer from 98 %.
+            float FaceSheer(float2 uv)
             {
                 float alpha = tex2D(_MainTex, uv).a * _Color.a;
                 if (_MHAlphaMaskMode > 0.5)
@@ -135,7 +138,7 @@ Shader "Hidden/Macaron/HairMask"
                     else alpha = saturate(alpha - mask);
                 }
                 if (alpha < _MHCutoff) return 0.0;
-                return _MHCutout > 0.5 ? 1.0 : saturate(alpha);
+                return _MHCutout > 0.5 ? 1.0 : saturate((alpha / _MHFull - 0.8) / 0.18);
             }
             #endif
 
@@ -144,7 +147,7 @@ Shader "Hidden/Macaron/HairMask"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float level = 3.0;
             #if defined(_MH_ALPHA_ON)
-                float sheer = FaceAlpha(i.uv);
+                float sheer = FaceSheer(i.uv);
                 level = min(floor(sheer * 3.0 + Bayer4(i.pos.xy)), 3.0);
             #endif
                 if (_MHFade.x > 0.5)

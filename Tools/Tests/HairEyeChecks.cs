@@ -541,7 +541,7 @@ public static class HairEyeChecks
             var mesh = new Mesh { vertices = points.ToArray(), uv = points.Select(p => (Vector2)p).ToArray(), subMeshCount = 3 };
             mesh.SetTriangles(skin, 0); mesh.SetTriangles(eye.Concat(hidden).ToArray(), 1); mesh.SetTriangles(highlight.Concat(brow).ToArray(), 2);
             mesh.RecalculateNormals(); mesh.RecalculateTangents();
-            var brows = Mat("Hidden/lilToonTransparent", "Brow"); brows.SetFloat("_Cutoff", .25f); brows.SetFloat("_AlphaMaskMode", 2f); brows.SetTextureScale("_MainTex", new Vector2(2f, 3f));
+            var brows = Mat("Hidden/lilToonTransparent", "Brow"); brows.SetFloat("_Cutoff", .25f); brows.SetColor("_Color", new Color(1f, 1f, 1f, .5f)); brows.SetFloat("_AlphaMaskMode", 2f); brows.SetTextureScale("_MainTex", new Vector2(2f, 3f));
             var face = Part("Face", mesh, Mat("lilToon", "Skin"), Mat("lilToon", "Eye"), brows);
             var strands = Part("Hair", new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } }, Mat("lilToon", "Hair"));
             var holder = new GameObject("SheerHair"); holder.transform.SetParent(root.transform, false);
@@ -577,6 +577,7 @@ public static class HairEyeChecks
                         Require(masks[true].Select(i => materials[i].GetFloat("_MHLevel")).SequenceEqual(follow ? new[] { 1f, 2f, 3f } : new float[0]), what + "levels");
                         foreach (int i in masks[true])
                             Require(materials[i].GetFloat("_MHCutoff") == .25f && materials[i].GetFloat("_MHAlphaMaskMode") == 2f && materials[i].GetFloat("_MHCutout") == 0f
+                                && Mathf.Abs(materials[i].GetFloat("_MHFull") - .5f) < .01f
                                 && materials[i].GetTextureScale("_MainTex") == new Vector2(2f, 3f), what + "alpha of the brow");
                         int sheer = Field<Material[]>(Field<IDictionary>(result, "outputs")[strands], "materials").Count(m => m.name.Contains("Hair Sheer ") && !m.name.Contains("Depth"));
                         Require(sheer == (follow || side ? 3 : 1), what + sheer + " sheer copies of the hair");

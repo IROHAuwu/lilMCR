@@ -811,12 +811,15 @@ namespace Macaron.Hair
             foreach (var (slot, triangles) in faded)
             {
                 if (triangles.Count == 0) continue;
+                var area = triangles.ToArray();
+                float full = HairFade.FullAlpha(face.mesh, face.materials[slot], area);
                 foreach (int level in AllLevels)
                 {
                     int write = BitMarker | BitSee | LevelMask | (receivers.Contains(slot) ? 0 : BitFace);
                     var mask = MakeMask(s, shader, level, write, cull, queue, result);
                     CopyAlphaToMask(face.materials[slot], mask);
-                    AddSubMesh(face, triangles.ToArray(), mask);
+                    mask.SetFloat("_MHFull", full);
+                    AddSubMesh(face, area, mask);
                 }
             }
             return AllLevels;

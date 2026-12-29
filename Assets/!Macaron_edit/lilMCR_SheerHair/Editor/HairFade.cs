@@ -69,6 +69,32 @@ namespace Macaron.Hair
             return fading;
         }
 
+        /// <summary>The highest alpha the material draws on the triangles, 1 when nothing of it is visible.</summary>
+        public static float FullAlpha(Mesh mesh, Material material, int[] triangles)
+        {
+            const float Enough = 0.99f;
+            const int Samples = 8192;
+            var uv = mesh.uv;
+            int count = triangles.Length / 3;
+            if (KindOf(material) != Kind.Blend || uv.Length == 0 || count == 0) return 1f;
+            float full = 0f;
+            using (var reader = new AlphaReader(material))
+            {
+                // The centers first: most brows are solid there. Then a grid, denser the fewer triangles there are.
+                for (int t = 0; t < count && full < Enough; t++)
+                    full = Mathf.Max(full, reader.Alpha((uv[triangles[t * 3]] + uv[triangles[t * 3 + 1]] + uv[triangles[t * 3 + 2]]) / 3f));
+                int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(2f * Samples / count)), 2, 128);
+                for (int t = 0; t < count && full < Enough; t++)
+                {
+                    Vector2 a = uv[triangles[t * 3]], b = uv[triangles[t * 3 + 1]] - a, c = uv[triangles[t * 3 + 2]] - a;
+                    for (int i = 0; i <= n && full < Enough; i++)
+                        for (int k = 0; k <= n - i; k++)
+                            full = Mathf.Max(full, reader.Alpha(a + b * ((float)i / n) + c * ((float)k / n)));
+                }
+            }
+            return full > 0f ? Mathf.Min(full, 1f) : 1f;
+        }
+
         /// <summary>The face as seen from the front, in a grid over the fading triangles. View space: z grows toward the viewer.</summary>
         sealed class Surfaces : IDisposable
         {
@@ -166,7 +192,7 @@ namespace Macaron.Hair
             public void Dispose() { foreach (var r in readers.Values) r.Dispose(); }
         }
 
-        /// <summary>The alpha a lilToon material draws at a UV, the same terms as MacaronHairMask.shader.</summary>
+        /// <summary>The alpha a lilToon material draws at a UV, the same terms as in MacaronHairMask.shader.</summary>
         internal sealed class AlphaReader : IDisposable
         {
             readonly Kind kind;
