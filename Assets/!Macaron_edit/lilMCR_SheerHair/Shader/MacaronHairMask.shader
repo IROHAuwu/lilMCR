@@ -125,7 +125,7 @@ Shader "Hidden/Macaron/HairMask"
 
             #if defined(_MH_ALPHA_ON)
             // How sheer the bangs are here, from the alpha of lilToon's main texture and alpha mask. Relative to the highest
-            // alpha of the area, so a brow that is translucent as a whole stays visible: opaque below 80 %, sheer from 98 %.
+            // alpha of the area, so a brow that is translucent as a whole stays visible: opaque below 88 %, sheer from 98 %.
             float FaceSheer(float2 uv)
             {
                 float alpha = tex2D(_MainTex, uv).a * _Color.a;
@@ -138,7 +138,7 @@ Shader "Hidden/Macaron/HairMask"
                     else alpha = saturate(alpha - mask);
                 }
                 if (alpha < _MHCutoff) return 0.0;
-                return _MHCutout > 0.5 ? 1.0 : saturate((alpha / _MHFull - 0.8) / 0.18);
+                return _MHCutout > 0.5 ? 1.0 : saturate((alpha / _MHFull - 0.88) / 0.1);
             }
             #endif
 
