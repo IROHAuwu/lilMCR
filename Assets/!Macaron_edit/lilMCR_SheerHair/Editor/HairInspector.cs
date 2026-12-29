@@ -643,6 +643,7 @@ namespace Macaron.Hair
             Field("Opacity", ref s.hairOpacity, v => EditorGUILayout.Slider(C("瀏海不透明度", "眼睛前方的頭髮保留多少。0＝完全透出眼睛，1＝不透。"), v, 0f, 1f));
             if (AnyMacaronMaterialOnFaceOrHair())
                 Field("Area", ref s.areaOcclusionOff, v => EditorGUILayout.Toggle(C("透出區域關閉 lilMCR 遮蔽", "瀏海在深度貼圖裡蓋住眼睛，lilMCR 的 AO／接觸影會把透出的眼睛壓暗，並在半透明瀏海上留下方塊點。開啟後選取區域與其上的半透明瀏海不計算 lilMCR 遮蔽。"), v));
+            Field("Follow fade", ref s.followFade, v => EditorGUILayout.Toggle(C("跟隨眉眼的淡出", "眉毛、睫毛本身變透明的地方（例如用 Edge Fade 淡出的邊緣），瀏海也漸漸恢復成不透明，不會露出一圈皮膚亮邊。"), v));
             Field("Fade", ref s.angleFade, v => EditorGUILayout.Toggle(C("側面淡出", "從側面／上下看時漸漸恢復成不透明的頭髮。"), v));
             if (s.angleFade)
             {

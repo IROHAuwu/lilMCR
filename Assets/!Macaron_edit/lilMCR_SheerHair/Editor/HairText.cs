@@ -84,6 +84,11 @@ namespace Macaron.Hair
                 "얼굴에 눈/눈썹 같은 이름의 머티리얼이 없습니다. \"UV 선택…\"으로 선택하세요." } },
             { "瀏海不透明度", new[] { "Bangs opacity", "前髪の不透明度", "앞머리 불투명도" } },
             { "眼睛前方的頭髮保留多少。0＝完全透出眼睛，1＝不透。", new[] { "How much of the hair in front of the eyes stays. 0 = eyes fully visible, 1 = opaque.", "目の前の髪をどれだけ残すか。0＝目が完全に見える、1＝透けない。", "눈 앞 머리카락을 얼마나 남길지. 0 = 눈이 완전히 보임, 1 = 불투명." } },
+            { "跟隨眉眼的淡出", new[] { "Follow eye / brow fade", "目・眉のぼかしに合わせる", "눈/눈썹 페이드에 맞추기" } },
+            { "眉毛、睫毛本身變透明的地方（例如用 Edge Fade 淡出的邊緣），瀏海也漸漸恢復成不透明，不會露出一圈皮膚亮邊。", new[] {
+                "Where brows or lashes themselves turn transparent (for example edges softened with Edge Fade), the bangs gradually turn opaque again, so no bright rim of skin shows.",
+                "眉・まつ毛自体が透明になる部分（Edge Fade でぼかした縁など）では前髪も少しずつ不透明に戻り、肌の明るい縁取りが出ません。",
+                "눈썹·속눈썹 자체가 투명해지는 부분(예: Edge Fade로 흐린 가장자리)에서는 앞머리도 서서히 불투명해져 피부가 밝은 테두리로 보이지 않습니다." } },
             { "側面淡出", new[] { "Side fade", "横からフェード", "측면 페이드" } },
             { "從側面／上下看時漸漸恢復成不透明的頭髮。", new[] { "Seen from the side / above / below, the hair gradually turns opaque again.", "横・上下から見るほど髪が不透明に戻ります。", "옆/위/아래에서 볼수록 머리카락이 다시 불투명해집니다." } },
             { "淡出角度", new[] { "Fade angle", "フェード角度", "페이드 각도" } },
