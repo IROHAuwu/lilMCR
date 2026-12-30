@@ -1917,6 +1917,18 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private static void RestorePose(List<(Transform tf, Vector3 pos, Quaternion rot, Vector3 scale)> pose)
+        {
+            for (int i = 0; i < pose.Count; i++)
+            {
+                var snap = pose[i];
+                if (snap.tf == null) continue;
+                snap.tf.localPosition = snap.pos;
+                snap.tf.localRotation = snap.rot;
+                snap.tf.localScale = snap.scale;
+            }
+        }
+
         private static void RebuildHumanoidAvatarSkeleton(BuildContext ctx, GameObject avatarRoot, BodyBoneMap map)
         {
             Animator anim = map != null && map.Animator != null ? map.Animator : avatarRoot.GetComponent<Animator>();
@@ -2205,18 +2217,13 @@ namespace lilMCR.BodyStudio
                 rebuilt.name = srcAvatar.name + "_BodyStudio";
                 ctx.AssetSaver.SaveAsset(rebuilt);
                 MacaronBuildMaterialMap.RegisterObjectReplacement(avatarRoot, srcAvatar, rebuilt);
+                // Removing the avatar puts the bones back to the pose the Animator was bound with, and the next avatar is bound to
+                // the pose it finds. Restore the deformed pose in between, or any later pass that sets a controller or calls
+                // Rebind (Avatar Optimizer does) brings the old bone positions back.
                 anim.avatar = null;
+                RestorePose(poseBackup);
                 anim.avatar = rebuilt;
-
-                // Restore live deformed bone transforms in case assigning anim.avatar rebinds rest pose in edit mode.
-                for (int i = 0; i < poseBackup.Count; i++)
-                {
-                    var snap = poseBackup[i];
-                    if (snap.tf == null) continue;
-                    snap.tf.localPosition = snap.pos;
-                    snap.tf.localRotation = snap.rot;
-                    snap.tf.localScale = snap.scale;
-                }
+                RestorePose(poseBackup);
 
 #if LILMCR_BODYSTUDIO_DIAG
                 LogLegDiag("Pass1-AfterRebuild", anim, map);

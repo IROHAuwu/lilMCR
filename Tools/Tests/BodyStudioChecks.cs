@@ -495,6 +495,32 @@ public static class BodyStudioChecks
         Require(map.LeftBreastChain.Contains(BoneOf("Breast_L")) && map.RightBreastChain.Contains(BoneOf("Breast_R")), "breast bones below a centre bone");
     }
 
+    // Avatar Optimizer gives the Animator its controller again after Body Studio. Unity then writes back the pose the Animator is bound with.
+    static void LaterControllerKeepsBones()
+    {
+        Avatar(rig: bone => { Child(bone("Chest"), "Strap", 0, .1f, .1f); });
+        PerBone("Straps", root.transform, BoneOf("Chest"), BoneOf("Strap"));
+        studio.main = BodyMainParams.Default(); studio.main.torsoLength = 1.3f; studio.main.legLength = SymmetricFloat.Create(1.2f);
+        float chest = BoneOf("Chest").localPosition.y, strap = BoneOf("Strap").localPosition.y;
+        AvatarProcessor.ProcessAvatar(root);
+        var animator = root.GetComponent<Animator>();
+        void Check(string when)
+        {
+            Close(BoneOf("Chest").localPosition.y, chest * 1.3f, when + ": chest");
+            Close(BoneOf("Strap").localPosition.y, strap * 1.3f, when + ": helper bone");
+        }
+        Check("after the build");
+        var built = root.GetComponentsInChildren<Transform>(true).ToDictionary(t => t, t => t.localPosition);
+        var controller = new UnityEditor.Animations.AnimatorController(); controller.AddLayer("Base");
+        try
+        {
+            animator.runtimeAnimatorController = controller; Check("after a new controller");
+            animator.Rebind(); Check("after Rebind");
+            foreach (var p in built) Require((p.Key.localPosition - p.Value).magnitude < 1e-4f, p.Key.name + " moved after Rebind");
+        }
+        finally { animator.runtimeAnimatorController = null; Destroy(controller); }
+    }
+
     static void ClothNames()
     {
         Avatar();
@@ -1683,7 +1709,7 @@ public static class BodyStudioChecks
         Require(left < 1e-5f, $"the trousers with an old link are fitted {left * 1000:F1} mm before they are moved");
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewCopiesFollow, PreviewScaleAdjuster, PreviewPlacesExtras,
+    static readonly Action[] OpenSceneChecks = { HelperBones, LaterControllerKeepsBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewCopiesFollow, PreviewScaleAdjuster, PreviewPlacesExtras,
         SwitchedOutfitLikeUnswitched, ScaleAdjustersOfSeveralOutfits, ToggleStatesLikeStaticBuilds, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
