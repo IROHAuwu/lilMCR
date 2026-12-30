@@ -56,7 +56,7 @@ public static class SkinPressPcssChecks
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }
 
-    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand, SheerHairArea, SheerHairPreview };
+    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand, SheerHairArea, SheerHairPreview, SoftMaskTicked };
 
     public static string RunOpen()
     {
@@ -436,6 +436,73 @@ public static class SkinPressPcssChecks
         Require(indent.TryGetMaterialSlot(body, 1, b, out bool on) && !on, "the slot that was turned off came back on");
         Undo.PerformUndo();
         Require(indent.targetRenderers.Contains(body) && indent.TryGetMaterialSlot(body, 0, a, out on) && on, "undo did not restore the mesh");
+    }
+
+    // "Softness From Mask" starts ticked where Skin Press is turned on for the first time; whoever used it before keeps the look.
+    static void SoftMaskTicked()
+    {
+        const string soft = MacaronCore.PropIndentSoftMask;
+        Shader shader = MacaronCore.MainShader;
+        Require(shader.GetPropertyDefaultFloatValue(shader.FindPropertyIndex(soft)) == 0f, "saved materials without the value would change");
+        var indent = NewAvatar(out GameObject avatar);
+        Material fresh = NewMaterial("Fresh", false), used = NewMaterial("Used", true), masked = NewMaterial("Masked", false), kept = NewMaterial("Kept", false);
+        var mask = new Texture2D(4, 4);
+        AssetDatabase.CreateAsset(mask, Folder + "/Mask.asset");
+        masked.SetTexture("_MCR_IndentMask", mask);
+        Material[] all = { fresh, used, masked, kept };
+        void Values(string step, params float[] wanted) =>
+            Require(all.Select(m => m.GetFloat(soft)).SequenceEqual(wanted), step + ": " + string.Join(", ", all.Select(m => m.GetFloat(soft))));
+
+        // The switch of one mesh, as the Inspector of a material and the Skin Press panel use it.
+        Renderer body = AddMesh(avatar, "Body", fresh), arms = AddMesh(avatar, "Arms", fresh);
+        body.sharedMaterials = all;
+        indent.autoDetectRenderers = false;
+        // Kept is on for this avatar already, on the component only.
+        indent.SetMaterialSlot(body, 3, kept, true);
+        Undo.ClearAll();
+        void Switch(Renderer r, int slot, bool on)
+        {
+            object error = Call("liltoon_MCR.Indent.MacaronIndentInspector", "SetMaterialSlot", avatar, r, slot, r.sharedMaterials[slot], on);
+            Require(error == null, "slot " + slot + ": " + error);
+        }
+        Switch(body, 0, true);
+        Values("first mesh", 1f, 0f, 0f, 0f);
+        Undo.PerformUndo();
+        Values("undo", 0f, 0f, 0f, 0f);
+        Require(!indent.TryGetMaterialSlot(body, 0, fresh, out _), "undo took only one of the two back");
+        Undo.PerformRedo();
+        Values("redo", 1f, 0f, 0f, 0f);
+        for (int slot = 1; slot < 4; slot++) Switch(body, slot, true);
+        Values("materials in use", 1f, 0f, 0f, 0f);
+        fresh.SetFloat(soft, 0f);
+        Switch(arms, 0, true);
+        Values("unticked by the user, then one more mesh", 0f, 0f, 0f, 0f);
+        Switch(body, 0, false);
+        Switch(arms, 0, false);
+        Values("off", 0f, 0f, 0f, 0f);
+
+        // The batch window changes the materials themselves.
+        var window = ScriptableObject.CreateInstance<MacaronBatchEditor>();
+        try
+        {
+            Type t = typeof(MacaronBatchEditor);
+            t.GetField("source", All).SetValue(window, Enum.ToObject(t.GetNestedType("Source", All), 0));
+            ((List<Material>)t.GetField("targets", All).GetValue(window)).AddRange(new[] { fresh, used, masked });
+            Require((bool)t.GetMethod("EnsureWork", All).Invoke(window, null), "no work material");
+            t.GetMethod("LoadFromFirstTarget", All).Invoke(window, null);
+            var work = (Material)t.GetField("work", All).GetValue(window);
+            void Press(float on)
+            {
+                work.SetFloat(Enable, on);
+                t.GetMethod("ApplyPropByName", All).Invoke(window, new object[] { Enable, Enable });
+            }
+            Press(1f);
+            Values("batch on", 1f, 0f, 0f, 0f);
+            Require(work.GetFloat(soft) == 1f, "the batch window does not show the tick");
+            Press(0f);
+            Values("batch off", 1f, 0f, 0f, 0f);
+        }
+        finally { Object.DestroyImmediate(window); }
     }
 
     static void UncheckedMaterial()

@@ -1053,15 +1053,18 @@ namespace liltoon_MCR
             Undo.RecordObjects(mats.ToArray(), "lilMCR Batch Settings");
             bool isSwitch = MacaronCore.IsSwitchPopup(propName);
             float switchValue = isSwitch ? work.GetFloat(propName) : 0f;
+            bool pressOn = propName == "_MCR_IndentEnable" && work.GetFloat(propName) > 0.5f;
             foreach(Material m in mats)
             {
+                if(pressOn) MacaronCore.TickIndentSoftMask(m);
                 // Method / Part Detail kind change: each material updates its related settings.
                 if(!isSwitch || !MacaronCore.SwitchPopup(m, propName, switchValue)) ApplyRowValue(m, propName);
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             // A method or Part Detail kind change also updates related settings, a pattern its texture: show them.
-            if(isSwitch || propName == MacaronCore.PropPattern || propName == MacaronCore.PropPatternKind) LoadFromFirstTarget();
+            // Skin Press turned on ticks "Softness From Mask" as well.
+            if(isSwitch || pressOn || propName == MacaronCore.PropPattern || propName == MacaronCore.PropPatternKind) LoadFromFirstTarget();
             mixedCache.Clear();
 
             // Uzumore turned on for materials that were never set up (converted before this feature): their per-avatar
@@ -1267,6 +1270,7 @@ namespace liltoon_MCR
             foreach(Material m in mats)
             {
                 MacaronCore.ResetToDefaults(m, true);
+                MacaronCore.TickIndentSoftMask(m);
                 if(keepPcssOnly)
                 {
                     if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);

@@ -136,6 +136,12 @@ namespace liltoon_MCR.Indent
                     if(comp.targetRenderers == null) comp.targetRenderers = new List<Renderer>();
                     if(!comp.targetRenderers.Contains(renderer)) comp.targetRenderers.Add(renderer);
                 }
+                // On for the first time: no mesh of this avatar has it on with this material yet.
+                if(enabled && (comp.materialSlots == null || !comp.materialSlots.Exists(e => e != null && e.enabled && e.source == expectedMaterial)))
+                {
+                    Undo.RecordObject(expectedMaterial, action);
+                    if(MacaronCore.TickIndentSoftMask(expectedMaterial)) EditorUtility.SetDirty(expectedMaterial);
+                }
                 comp.SetMaterialSlot(renderer, slot, expectedMaterial, enabled);
                 EditorUtility.SetDirty(comp);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(comp);

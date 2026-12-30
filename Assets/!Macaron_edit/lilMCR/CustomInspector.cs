@@ -305,6 +305,11 @@ namespace lilToon
             bool value = draw(p.floatValue > 0.5f);
             if(EditorGUI.EndChangeCheck())
             {
+                if(value && p.name == "_MCR_IndentEnable")
+                {
+                    Undo.RecordObjects(p.targets, "Modify Skin Press");
+                    foreach(Material m in p.targets.OfType<Material>()) MacaronCore.TickIndentSoftMask(m);
+                }
                 p.floatValue = value ? 1f : 0f;
                 // Enabling Contact Shadow changes which material supplies the menu defaults.
                 if(p.name == "_MCR_ShadowEnable")
@@ -916,6 +921,7 @@ namespace lilToon
                 if(section.Id == "occ") MacaronCore.ClearOccMethodStore(m);
                 else if(section.Id == "uzu") m.SetOverrideTag(MacaronUzumore.SetupTag, "");
                 else if(section.Id == "skin") MacaronCore.ClearBundledSkinTexture(m);
+                else if(section.Id == "indent") MacaronCore.TickIndentSoftMask(m);
                 else if(section.Id == MacaronCore.FinishSection) MacaronCore.ResetPatternTexture(m);
             });
             if(section.Id == "shadow") MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
@@ -989,6 +995,7 @@ namespace lilToon
             EditTargets("Reset lilMCR", m =>
             {
                 MacaronCore.ResetToDefaults(m, includeTextures);
+                MacaronCore.TickIndentSoftMask(m);
                 if(keepPcssOnly)
                 {
                     if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);

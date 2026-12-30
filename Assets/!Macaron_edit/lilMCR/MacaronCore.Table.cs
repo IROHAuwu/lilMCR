@@ -352,8 +352,8 @@ namespace liltoon_MCR
             indent.Props.Add(indentMask);
             indent.Props.Add(P("_MCR_IndentSoftMask", "柔軟度跟著遮罩", MacaronPropKind.Toggle,
                 "用凹陷遮罩的 G 通道決定每個位置有多軟：白 = 最軟（使用上面的柔軟範圍）、黑 = 最硬、灰色依深淺平滑過渡，畫成漸層就會慢慢變硬；黑白直接相接會出現摺痕，漸層建議 5 公分以上。深度仍由 R 通道控制；純灰階的圖兩者會一起變，只想改柔軟度時把遮罩強度調成 0。貼圖請關閉 sRGB。"));
-            indent.Props.Add(Under("_MCR_IndentSoftMask", P("_MCR_IndentSoftMin", "最硬處柔軟範圍 (m)", MacaronPropKind.Slider,
-                "遮罩全黑的位置使用的柔軟範圍。不會超過上面的柔軟範圍。")));
+            indent.Props.Add(Under("_MCR_IndentSoftMask", P("_MCR_IndentSoftMin", "黑色擴散範圍 (m)", MacaronPropKind.Slider,
+                "遮罩全黑的位置，凹陷往外擴散多寬。數字越小越硬，不會超過上面的柔軟範圍，也不會改變凹陷深度。")));
 
             // Advanced (expert fine-tuning, folded by default for 100% backward compatibility)
             indent.Props.Add(Adv(Head(P("_MCR_IndentAmount", "凹陷總強度", MacaronPropKind.Slider), "變形細節")));

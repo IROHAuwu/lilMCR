@@ -374,6 +374,19 @@ namespace liltoon_MCR
             SetFloatIfPresent(m, "_MCR_IndentShadowFalloff", d.ShadowFalloff);
         }
 
+        /// <summary>Call it right before Skin Press is turned on for m: "Softness From Mask" starts ticked. The shader default
+        /// stays 0, because every saved material without the value would take a new one. A material that is on already keeps
+        /// its setting, and so does one with a mask: only without a mask (white) does the tick change nothing that can be
+        /// seen. Returns true when the material was changed (the caller records Undo / marks dirty).</summary>
+        public static bool TickIndentSoftMask(Material m)
+        {
+            if(m == null || !m.HasProperty(PropIndentSoftMask) || !m.HasProperty("_MCR_IndentMask")) return false;
+            if(m.GetFloat("_MCR_IndentEnable") > 0.5f || m.GetTexture("_MCR_IndentMask") != null) return false;
+            if(m.GetFloat(PropIndentSoftMask) > 0.5f) return false;
+            m.SetFloat(PropIndentSoftMask, 1f);
+            return true;
+        }
+
         private static void SetFloatIfPresent(Material m, string prop, float val)
         {
             if(m.HasProperty(prop)) m.SetFloat(prop, val);
@@ -470,6 +483,7 @@ namespace liltoon_MCR
             return true;
         }
 
+        public const string PropIndentSoftMask = "_MCR_IndentSoftMask";
         public const string KeywordSkin = "_MCR_SKIN_ON";
         public const string KeywordMasks = "_MCR_MASKS_ON";
         public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
