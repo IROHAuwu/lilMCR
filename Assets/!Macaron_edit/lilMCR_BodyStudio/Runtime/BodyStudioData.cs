@@ -811,6 +811,8 @@ namespace lilMCR.BodyStudio
         public bool PostFloorConstraintsSynced;
         public float FloorDeltaY;
         public bool FloorAdjusted;
+        /// <summary>Where the hips were when the Animator was bound, null if the bones did not change.</summary>
+        public Vector3? BoundHipsPosition;
     }
 
     /// <summary>

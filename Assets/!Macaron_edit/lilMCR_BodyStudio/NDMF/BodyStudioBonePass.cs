@@ -392,6 +392,7 @@ namespace lilMCR.BodyStudio
             // runs in late-transform-stages, so VRChat Humanoid IK/retargeting matches the deformed leg/torso/arm lengths
             // (preventing calf compression/knee folding and floating feet after upload) while keeping MA's Hips floor shift intact.
             RebuildHumanoidAvatarSkeleton(ctx, avatarRoot, map);
+            if (map.Hips != null) result.BoundHipsPosition = map.Hips.localPosition;
 
             // 6. ViewPosition sync (+ optional manual user offset)
             if (hasViewPos && map.Head != null)
@@ -1917,15 +1918,30 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static void RestorePose(List<(Transform tf, Vector3 pos, Quaternion rot, Vector3 scale)> pose)
+        /// <summary>
+        /// Gives the Animator an avatar and binds it to the pose the bones have now. Unity writes the pose an Animator is bound with
+        /// back when a later pass sets a controller or calls Rebind (Avatar Optimizer does), and also when the avatar is removed.
+        /// </summary>
+        internal static void BindToCurrentPose(Animator anim, Avatar avatar)
         {
-            for (int i = 0; i < pose.Count; i++)
+            Transform[] bones = anim.GetComponentsInChildren<Transform>(true);
+            var pose = new (Vector3 pos, Quaternion rot, Vector3 scale)[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+                pose[i] = (bones[i].localPosition, bones[i].localRotation, bones[i].localScale);
+
+            anim.avatar = null;
+            Restore();
+            anim.avatar = avatar;
+            Restore();
+
+            void Restore()
             {
-                var snap = pose[i];
-                if (snap.tf == null) continue;
-                snap.tf.localPosition = snap.pos;
-                snap.tf.localRotation = snap.rot;
-                snap.tf.localScale = snap.scale;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    bones[i].localPosition = pose[i].pos;
+                    bones[i].localRotation = pose[i].rot;
+                    bones[i].localScale = pose[i].scale;
+                }
             }
         }
 
@@ -2103,7 +2119,6 @@ namespace lilMCR.BodyStudio
             }
             if (!anyChanged) return;
 
-            var poseBackup = new List<(Transform tf, Vector3 pos, Quaternion rot, Vector3 scale)>(skeletonCopy.Length);
             GameObject proxyRoot = null;
             try
             {
@@ -2176,7 +2191,6 @@ namespace lilMCR.BodyStudio
                                 rotation = u.localRotation,
                                 scale = u.localScale,
                             });
-                            poseBackup.Add((u, u.localPosition, u.localRotation, u.localScale));
                             ancProxy = uPt;
                         }
                         proxyParent = ancProxy;
@@ -2193,7 +2207,6 @@ namespace lilMCR.BodyStudio
                     proxyByLive[live] = pt;
                     validNames.Add(boneName);
                     keptSkeleton.Add(sb);
-                    poseBackup.Add((live, live.localPosition, live.localRotation, live.localScale));
                 }
 
                 // Keep only valid human bone & skeleton entries while preserving all muscle limits & twist/stretch settings.
@@ -2217,13 +2230,7 @@ namespace lilMCR.BodyStudio
                 rebuilt.name = srcAvatar.name + "_BodyStudio";
                 ctx.AssetSaver.SaveAsset(rebuilt);
                 MacaronBuildMaterialMap.RegisterObjectReplacement(avatarRoot, srcAvatar, rebuilt);
-                // Removing the avatar puts the bones back to the pose the Animator was bound with, and the next avatar is bound to
-                // the pose it finds. Restore the deformed pose in between, or any later pass that sets a controller or calls
-                // Rebind (Avatar Optimizer does) brings the old bone positions back.
-                anim.avatar = null;
-                RestorePose(poseBackup);
-                anim.avatar = rebuilt;
-                RestorePose(poseBackup);
+                BindToCurrentPose(anim, rebuilt);
 
 #if LILMCR_BODYSTUDIO_DIAG
                 LogLegDiag("Pass1-AfterRebuild", anim, map);
