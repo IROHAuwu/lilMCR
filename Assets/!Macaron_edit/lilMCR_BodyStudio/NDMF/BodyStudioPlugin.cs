@@ -157,6 +157,7 @@ namespace lilMCR.BodyStudio
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 RefreshMatricesAfterFloor(ctx.AvatarRootObject, state.ActiveStudio, state.BoneResult);
+                BindToFloor(state.BoneResult);
 #if LILMCR_BODYSTUDIO_DIAG
                 Animator diagAnim = state.BoneResult.BoneMap != null && state.BoneResult.BoneMap.Animator != null
                     ? state.BoneResult.BoneMap.Animator
@@ -184,6 +185,15 @@ namespace lilMCR.BodyStudio
                     Object.DestroyImmediate(go);
                 }
             }
+        }
+
+        // The Floor Adjuster of Modular Avatar moves the hips after pass 1 bound the Animator.
+        private static void BindToFloor(BodyBonePassResult result)
+        {
+            Animator anim = result.BoneMap != null ? result.BoneMap.Animator : null;
+            if (anim == null || anim.avatar == null || result.BoneMap.Hips == null || result.BoundHipsPosition == null) return;
+            if (result.BoneMap.Hips.localPosition == result.BoundHipsPosition.Value) return;
+            BodyStudioBonePass.BindToCurrentPose(anim, anim.avatar);
         }
 
         internal static bool IsVirtualScaleBone(Transform t)

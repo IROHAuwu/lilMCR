@@ -495,6 +495,44 @@ public static class BodyStudioChecks
         Require(map.LeftBreastChain.Contains(BoneOf("Breast_L")) && map.RightBreastChain.Contains(BoneOf("Breast_R")), "breast bones below a centre bone");
     }
 
+    // Avatar Optimizer gives the Animator its controller again after Body Studio. Unity then writes back the pose the Animator is bound with.
+    static void LaterControllerKeepsBones()
+    {
+        // Longer torso; longer legs, where Modular Avatar moves the hips after Body Studio; and a Floor Adjuster of the user.
+        foreach (int step in new[] { 0, 1, 2 })
+        {
+            Avatar(rig: bone => { Child(bone("Chest"), "Strap", 0, .1f, .1f); });
+            var strapMesh = PerBone("Straps", root.transform, BoneOf("Chest"), BoneOf("Strap")).sharedMesh;
+            studio.main = BodyMainParams.Default(); studio.main.torsoLength = 1.3f;
+            if (step == 1) studio.main.legLength = SymmetricFloat.Create(1.2f);
+            if (step == 2) Child(root.transform, "Marker", 0, .03f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+            float chest = BoneOf("Chest").localPosition.y, strap = BoneOf("Strap").localPosition.y, foot = BoneOf("LeftFoot").position.y - (step == 2 ? .03f : 0);
+            var controller = new UnityEditor.Animations.AnimatorController(); controller.AddLayer("Base");
+            try
+            {
+                AvatarProcessor.ProcessAvatar(root);
+                var animator = root.GetComponent<Animator>();
+                var built = root.GetComponentsInChildren<Transform>(true).ToDictionary(t => t, t => t.localPosition);
+                void Check(string when)
+                {
+                    when = "step " + step + " " + when;
+                    Close(BoneOf("Chest").localPosition.y, chest * 1.3f, when + ": chest");
+                    Close(BoneOf("Strap").localPosition.y, strap * 1.3f, when + ": helper bone");
+                    Close(BoneOf("LeftFoot").position.y, foot, when + ": foot above the floor");
+                    foreach (var p in built) Require((p.Key.localPosition - p.Value).magnitude < 1e-4f, when + ": " + p.Key.name + " moved");
+                }
+                Check("after the build");
+                animator.runtimeAnimatorController = controller; Check("after a new controller");
+                animator.Rebind(); Check("after Rebind");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root); Destroy(controller); AvatarProcessor.CleanTemporaryAssets();
+                Object.DestroyImmediate(strapMesh);
+            }
+        }
+    }
+
     static void ClothNames()
     {
         Avatar();
@@ -1683,7 +1721,7 @@ public static class BodyStudioChecks
         Require(left < 1e-5f, $"the trousers with an old link are fitted {left * 1000:F1} mm before they are moved");
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewCopiesFollow, PreviewScaleAdjuster, PreviewPlacesExtras,
+    static readonly Action[] OpenSceneChecks = { HelperBones, LaterControllerKeepsBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewCopiesFollow, PreviewScaleAdjuster, PreviewPlacesExtras,
         SwitchedOutfitLikeUnswitched, ScaleAdjustersOfSeveralOutfits, ToggleStatesLikeStaticBuilds, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
