@@ -2754,19 +2754,17 @@ float3 MCR_OffsetRimLight(MCRSurface s, MCRDepthInfo di, float3 positionWS, bool
 // Uzumore: when a camera goes inside the mesh (a face buried in hair or a chest, a hand through the head), the surface it
 // went through is pushed back in front of that camera, so the viewer sees the surface instead of the inside of the mesh.
 // Same idea as UzumoreShader by sigmal00 (MIT); this implementation is Macaron's own:
-//   - Per camera, in the vertex stage: every vertex closer than bandEnd (within Reach) is moved along the camera's
-//     forward axis and monotonically compressed into [landNear + biasEff, bandEnd]. Because no per-vertex normal or
-//     mask gradient scales Reach, neighboring vertices never tear or invert depth, and the surface originally closest
-//     to the camera always covers everything behind it. Layer Offset adds a small tie-breaker so nested layers
-//     (clothes over skin) keep their order when their depths nearly match.
+//   - Move along each eye's forward axis. A coarse triangle can straddle the end of compression while a finer
+//     surface underneath has vertices entirely inside it. Rasterization then interpolates different depths even
+//     when the vertex mapping is monotone. Keep the near region affine and ease out later for inner layers.
 //   - The band starts past lilToon's Clipping Canceller range (near x 1.01), which would otherwise snap any vertex in
 //     (0, near x 1.01) to z_ndc = 0.999 and draw it over pushed surfaces. Vertices beyond Reach stay untouched behind
 //     the camera so far walls never cover the view and never enter the Clipping Canceller range.
 //   - Back Side Reject is evaluated per draw from camera forward vs. _MCR_AvatarBasisZ (uniform across the mesh, so it
 //     never tears side-facing geometry).
-//   - Closed double-sided (Cull Off) shells rely on the strictly monotonic depth mapping so outer front faces always
-//     win the Z-buffer over inner walls without emitting a fragment discard (preserving hardware Early-Z / Hi-Z).
-//   - Outline passes drop every vertex closer than bandEnd + outline margin (regardless of normal direction, including
+//   - Preserve ordinary depth testing and Early-Z. This cannot resolve arbitrary intersecting surfaces or
+//     translucent layers without depth writes.
+//   - Outline passes drop every vertex closer than joinEnd + outline margin (regardless of normal direction, including
 //     Cull Front back-facing triangles) so extruded outlines never float across the near plane.
 //   - Local Only (mcr_local_only.hlsl): other players' clients never push anything back.
 //   - Own view: _MCR_UzuIsLocal is 1 only on the wearer's client, set by an IsLocal layer of the Macaron Light Adjuster.
@@ -2820,6 +2818,18 @@ float MCR_UzuBiasEff(float bandWidth)
     return min(max(_MCR_UzuBias, 0.0) * 0.5 * scale, bandWidth * 0.45);
 }
 
+float MCR_UzuMaxShoulder(float reach)
+{
+    return min(0.032, reach * 0.25);
+}
+
+// Half-width of the quadratic join to untouched geometry. The converter's 1 / 1.5 / 2 mm offsets
+// give outer / clothing / body joins of 0 / 16 / 32 mm. Cap artist overrides and short reaches.
+float MCR_UzuShoulder(float reach)
+{
+    return saturate(_MCR_UzuBias * 1000.0 - 1.0) * MCR_UzuMaxShoulder(reach);
+}
+
 float3 MCR_UzuCamForwardWS()
 {
     float3 forward = -LIL_MATRIX_V._m20_m21_m22;
@@ -2859,6 +2869,9 @@ void Macaron_UzumoreOS(float2 uvMain, inout float4 positionOS)
     float landNear = MCR_UzuLandNear();
     float bandWidth = MCR_UzuBandWidth();
     float bandEnd = landNear + bandWidth;
+    float guard = min(0.010, reach * 0.1);
+    float shoulder = MCR_UzuShoulder(reach);
+    float joinEnd = bandEnd + guard + 2.0 * shoulder;
 
 #if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE)
     // Mask (main UV, like every Macaron mask). Not read when its amount is 0 (uniform).
@@ -2883,7 +2896,7 @@ void Macaron_UzumoreOS(float2 uvMain, inout float4 positionOS)
     #else
         float outlineMargin = 0.01;
     #endif
-    if(depth < bandEnd + outlineMargin)
+    if(depth < joinEnd + outlineMargin)
     {
         // NaN removes every triangle that uses this vertex.
         positionOS = asfloat(0x7fc00000u).xxxx;
@@ -2891,10 +2904,11 @@ void Macaron_UzumoreOS(float2 uvMain, inout float4 positionOS)
     return;
 #endif
 
-    float need = bandEnd - depth;       // > 0: closer than bandEnd (or behind the camera)
     [branch]
-    if(need <= 0.0) return;
+    if(depth >= joinEnd) return;
 
+    // Extending the front of the curve must not make a wall behind the observer enter Reach.
+    float need = bandEnd - depth;
     float span = max(reach, bandWidth + 0.001);
     if(need > span)
     {
@@ -2903,13 +2917,22 @@ void Macaron_UzumoreOS(float2 uvMain, inout float4 positionOS)
         if(!(depth > 0.0 && depth < _ProjectionParams.y * 1.015)) return;
     }
 
-    // Strict monotonic compression into [landNear + biasEff, bandEnd]: continuous at depth == bandEnd (t = 0).
-    float t = saturate(need / span);
-    float biasEff = MCR_UzuBiasEff(bandWidth);
-    float landed = lerp(bandEnd, landNear + biasEff, t);
-    float move = landed - depth;
-    if(abs(move) <= 0.0) return;
-    positionOS.xyz = lilTransformWStoOS(positionWS + forward * move);
+    // For x <= 0 the displacement is linear in depth. For 0 < x < 2h the quadratic
+    // (2h-x)^2/(4h) matches both value and slope at either end. h=0 uses the linear part only.
+    float x = -(need + guard);
+    float slope = (span - bandWidth + MCR_UzuBiasEff(bandWidth)) / (span + guard + shoulder);
+    float u = max(x, 0.0);
+    float move = (shoulder - x + u * u / max(4.0 * shoulder, 1e-7)) * slope;
+    move = max(move, landNear - depth);
+    // Beyond the clothing layer the join extends farther into view. Using only the outer band as
+    // the projection distance magnifies the moving lining past folds already at rest. Account for
+    // the extra join length only as the vertex leaves the camera's immediate vicinity. Keep the
+    // original projection behind the camera and through the guard on both sides of its front edge.
+    // The outer and middle presets have no extension. Retain the short near-plane zoom cap.
+    float3 lateral = (positionWS - _WorldSpaceCameraPos) - forward * depth;
+    float innerExtension = max(0.0, min(depth - 2.0 * guard, 2.0 * shoulder - MCR_UzuMaxShoulder(reach)));
+    float zoom = min(move, shoulder) / max(bandEnd + innerExtension, 0.5 * shoulder);
+    positionOS.xyz = lilTransformWStoOS(positionWS + forward * move + lateral * zoom);
 #endif
 }
 
@@ -2930,7 +2953,7 @@ void Macaron_UzumoreFS(inout lilFragData fd)
     float reach = max(_MCR_UzuAmount, 0.0) * MCR_UzuBackWeight(MCR_UzuCamForwardWS());
     [branch]
     if(reach <= MCR_TINY) return;
-    float bandEnd = MCR_UzuLandNear() + MCR_UzuBandWidth();
+    float bandEnd = MCR_UzuLandNear() + MCR_UzuBandWidth() + min(0.010, reach * 0.1) + MCR_UzuShoulder(reach);
     float depth = fd.positionCS.w;
     float dark = 1.0 - smoothstep(bandEnd, bandEnd + MCR_UZU_DARK_RANGE, depth);
     mcrUzuFade = 1.0 - smoothstep(bandEnd, bandEnd + MCR_UZU_OCC_RANGE, depth);
